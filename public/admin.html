@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --main:#1f6f5c; --main-weak:#e7f2ee; --ink:#1d2421; --sub:#66716c; --line:#dfe5e2; --bg:#f6f8f7; --err:#c0392b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif; color:var(--ink); background:var(--bg); line-height:1.55; }
+  header { background:var(--main); color:#fff; padding:16px 18px; display:flex; justify-content:space-between; align-items:center; }
+  header { gap:10px; }
+  header h1 { margin:0; font-size:15px; line-height:1.3; }
+  header .actions { display:flex; gap:6px; }
+  header button, header a { background:rgba(255,255,255,.18); color:#fff; border:0; border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; font-family:inherit; text-decoration:none; white-space:nowrap; }
+  [hidden] { display:none !important; }
+  main { max-width:720px; margin:0 auto; padding:14px 14px 40px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+  h2 { font-size:16px; margin:0 0 12px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; }
+  .row > label { flex:1 1 140px; }
+  label { display:block; font-size:13px; font-weight:600; margin-bottom:10px; }
+  input, select { display:block; width:100%; margin-top:5px; padding:10px; font-size:16px; border:1px solid var(--line); border-radius:9px; font-family:inherit; background:#fff; }
+  .wd { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 12px; }
+  .wd label { display:flex; align-items:center; gap:4px; font-weight:400; margin:0; border:1px solid var(--line); border-radius:8px; padding:6px 10px; }
+  .wd input { width:auto; margin:0; }
+  button.primary { width:100%; padding:13px; font-size:15px; font-weight:700; border:0; border-radius:10px; background:var(--main); color:#fff; cursor:pointer; font-family:inherit; }
+  button.primary:disabled { opacity:.5; }
+  .msg { font-size:13.5px; margin:10px 0 0; }
+  .msg.err { color:var(--err); }
+  .hint { font-size:12px; color:var(--sub); font-weight:400; }
+  .day { margin-bottom:14px; }
+  .day h3 { font-size:14px; margin:0 0 6px; }
+  .slots { display:flex; flex-wrap:wrap; gap:6px; }
+  .slot { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:8px; padding:5px 8px; font-size:14px; background:#fff; }
+  .slot.booked { background:var(--main-weak); border-color:#b9d9cf; color:var(--main); font-weight:600; }
+  .slot button { border:0; background:none; color:var(--sub); font-size:16px; line-height:1; cursor:pointer; padding:0 2px; }
+  .bk { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:8px; }
+  .bk.cancelled { opacity:.5; }
+  .bk .top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px; font-weight:700; }
+  .bk .top span { white-space:nowrap; }
+  .bk dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:8px 0 0; font-size:14px; }
+  .bk dt { color:var(--sub); }
+  .bk dd { margin:0; word-break:break-all; }
+  .bk .cancel { margin-top:8px; border:1px solid var(--err); color:var(--err); background:#fff; border-radius:8px; padding:6px 12px; font-size:13px; cursor:pointer; font-family:inherit; }
+  .empty { color:var(--sub); font-size:14px; }
+  .login { max-width:360px; margin:60px auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">予約管理</h1>
+  <div class="actions" id="actions" hidden>
+    <button id="reload">更新</button>
+    <a href="/api?action=admin_export">CSV</a>
+    <button id="logout">ログアウト</button>
+  </div>
+</header>
+
+<main>
+  <section class="login" id="login">
+    <h2>管理ページ ログイン</h2>
+    <label>パスワード<input type="password" id="pw" autocomplete="current-password"></label>
+    <button class="primary" id="loginBtn">ログイン</button>
+    <p class="msg err" id="loginErr"></p>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <h2>空き枠を追加</h2>
+      <div class="row">
+        <label>開始日<input type="date" id="dateFrom"></label>
+        <label>終了日 <span class="hint">（1日だけなら空欄）</span><input type="date" id="dateTo"></label>
+      </div>
+      <div class="hint">曜日（期間指定時のみ有効・休診日は最初からオフ）</div>
+      <div class="wd" id="weekdays"></div>
+      <div class="row">
+        <label>開始時刻<input type="time" id="start" value="10:00" step="900"></label>
+        <label>終了時刻 <span class="hint">（1枠だけなら空欄）</span><input type="time" id="end" value="18:00" step="900"></label>
+      </div>
+      <p class="hint" id="slotInfo" style="margin:0 0 12px">1枠15分で登録されます（例: 10:00〜18:00 → 10:00, 10:15 … 17:45 の32枠）</p>
+      <button class="primary" id="addBtn">空き枠を登録</button>
+      <p class="msg" id="addMsg"></p>
+    </section>
+
+    <section>
+      <h2>予約一覧（今日以降）</h2>
+      <div id="bookings"></div>
+    </section>
+
+    <section>
+      <h2>枠一覧（今日以降）</h2>
+      <p class="hint" style="margin-top:-6px">緑＝予約済み　× で空き枠を削除</p>
+      <div id="slots"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+  var SETTINGS = null;
+  var WD = ['日', '月', '火', '水', '木', '金', '土'];
+  function $(id) { return document.getElementById(id); }
+  function api(action, payload) {
+    var opt = { credentials: 'same-origin' };
+    if (payload !== undefined) {
+      opt.method = 'POST';
+      opt.headers = { 'Content-Type': 'application/json' };
+      opt.body = JSON.stringify(payload);
+    }
+    return fetch('/api?action=' + action, opt)
+      .then(function (r) { return r.json().catch(function () { throw new Error('SERVER_ERROR'); }); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || 'SERVER_ERROR'); return j.data; });
+  }
+  function fmtDate(d) {
+    var p = d.split('-').map(Number);
+    return p[1] + '/' + p[2] + '（' + WD[new Date(p[0], p[1] - 1, p[2]).getDay()] + '）';
+  }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function errText(e) {
+    var m = String((e && e.message) || e || '');
+    if (m === 'AUTH') return 'ログインが切れました。もう一度ログインしてください';
+    if (m === 'SERVER_ERROR') return 'サーバーでエラーが発生しました';
+    return m;
+  }
+  function showLogin(msg) {
+    $('app').hidden = true; $('actions').hidden = true; $('login').hidden = false;
+    $('loginBtn').disabled = false;
+    $('loginErr').textContent = msg || '';
+  }
+  function showApp(data) {
+    $('login').hidden = true; $('app').hidden = false; $('actions').hidden = false;
+    render(data);
+  }
+  function onError(e) {
+    if (String(e && e.message) === 'AUTH') showLogin(errText(e));
+    else alert(errText(e));
+  }
+
+  // 曜日チェックボックス（月〜日）
+  [1, 2, 3, 4, 5, 6, 0].forEach(function (i) {
+    var l = el('label'); var c = document.createElement('input');
+    c.type = 'checkbox'; c.value = i; c.checked = true;
+    l.appendChild(c); l.appendChild(document.createTextNode(WD[i])); $('weekdays').appendChild(l);
+  });
+  (function () {
+    var t = new Date(); var s = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2);
+    $('dateFrom').value = s;
+  })();
+
+  function login(pw) {
+    $('loginBtn').disabled = true;
+    api('admin_login', { password: pw })
+      .then(function () { $('pw').value = ''; return api('admin_data'); })
+      .then(showApp)
+      .catch(function (e) { showLogin(errText(e)); });
+  }
+
+  function refresh() {
+    api('admin_data').then(render).catch(onError);
+  }
+
+  function applySettings(st) {
+    if (SETTINGS || !st) return;
+    SETTINGS = st;
+    $('start').value = st.open; $('end').value = st.close;
+    Array.prototype.forEach.call(document.querySelectorAll('#weekdays input'), function (c) {
+      if (st.closedWeekdays.indexOf(Number(c.value)) >= 0) {
+        c.checked = false;
+        c.parentNode.appendChild(document.createTextNode('（休診）'));
+      }
+    });
+    $('slotInfo').textContent = '1枠' + st.slotMinutes + '分で登録されます（例: ' + st.open + '〜' + st.close + ' → ' + st.open + ' から ' + st.slotMinutes + '分ごと）';
+  }
+
+  function render(data) {
+    applySettings(data.settings);
+    $('title').textContent = data.clinicName + ' 予約管理';
+
+    // 予約一覧
+    var bk = $('bookings'); bk.innerHTML = '';
+    if (!data.bookings.length) bk.appendChild(el('p', 'empty', 'まだ予約はありません'));
+    data.bookings.forEach(function (b) {
+      var cancelled = b.status === 'cancelled';
+      var card = el('div', 'bk' + (cancelled ? ' cancelled' : ''));
+      var top = el('div', 'top');
+      top.appendChild(el('span', '', fmtDate(b.date) + ' ' + b.time));
+      top.appendChild(el('span', '', cancelled ? 'キャンセル済' : 'マンジャロ ' + b.dose + ' × ' + b.qty + '本'));
+      card.appendChild(top);
+      var dl = el('dl');
+      [['氏名', b.nameEn], ['希望', b.dose + ' × ' + b.qty + '本'], ['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]].forEach(function (r) {
+        dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1]));
+      });
+      card.appendChild(dl);
+      if (!cancelled) {
+        var c = el('button', 'cancel', 'この予約をキャンセル（枠を戻す）');
+        c.onclick = function () {
+          if (!confirm(b.nameEn + ' 様の ' + fmtDate(b.date) + ' ' + b.time + ' の予約をキャンセルしますか？')) return;
+          c.disabled = true;
+          api('admin_cancel_booking', { slotId: b.slotId, bookingId: b.bookingId }).then(refresh).catch(function (e) { c.disabled = false; onError(e); });
+        };
+        card.appendChild(c);
+      }
+      bk.appendChild(card);
+    });
+
+    // 枠一覧
+    var box = $('slots'); box.innerHTML = '';
+    if (!data.slots.length) box.appendChild(el('p', 'empty', '登録された枠はありません'));
+    var days = {};
+    data.slots.forEach(function (s) { (days[s.date] = days[s.date] || []).push(s); });
+    Object.keys(days).sort().forEach(function (d) {
+      var day = el('div', 'day');
+      var list = days[d];
+      var open = list.filter(function (s) { return s.status !== 'booked'; }).length;
+      day.appendChild(el('h3', '', fmtDate(d) + '　空き ' + open + ' / ' + list.length));
+      var wrap = el('div', 'slots');
+      list.forEach(function (s) {
+        var booked = s.status === 'booked';
+        var chip = el('span', 'slot' + (booked ? ' booked' : ''), s.time);
+        if (!booked) {
+          var x = el('button', '', '×'); x.title = '削除';
+          x.onclick = function () {
+            if (!confirm(fmtDate(d) + ' ' + s.time + ' の空き枠を削除しますか？')) return;
+            x.disabled = true;
+            api('admin_delete_slot', { id: s.id }).then(refresh).catch(function (e) { x.disabled = false; onError(e); });
+          };
+          chip.appendChild(x);
+        }
+        wrap.appendChild(chip);
+      });
+      day.appendChild(wrap);
+      box.appendChild(day);
+    });
+  }
+
+  $('loginBtn').onclick = function () { $('loginErr').textContent = ''; login($('pw').value); };
+  $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
+  $('reload').onclick = refresh;
+  $('logout').onclick = function () { api('admin_logout', {}).then(function () { showLogin(''); }).catch(function () { showLogin(''); }); };
+
+  $('addBtn').onclick = function () {
+    var weekdays = Array.prototype.slice.call(document.querySelectorAll('#weekdays input:checked')).map(function (c) { return Number(c.value); });
+    var opt = {
+      dateFrom: $('dateFrom').value, dateTo: $('dateTo').value, weekdays: $('dateTo').value ? weekdays : [],
+      start: $('start').value, end: $('end').value
+    };
+    if (!opt.dateFrom || !opt.start) { $('addMsg').className = 'msg err'; $('addMsg').textContent = '開始日と開始時刻を入力してください'; return; }
+    if (opt.dateTo && !weekdays.length) { $('addMsg').className = 'msg err'; $('addMsg').textContent = '曜日を1つ以上選んでください'; return; }
+    if (!opt.dateTo && SETTINGS) {
+      var p = opt.dateFrom.split('-').map(Number);
+      var w = new Date(p[0], p[1] - 1, p[2]).getDay();
+      if (SETTINGS.closedWeekdays.indexOf(w) >= 0 && !confirm(WD[w] + '曜日は休診日です。それでも登録しますか？')) return;
+    }
+    var btn = $('addBtn'); btn.disabled = true; $('addMsg').textContent = '';
+    api('admin_add_slots', opt)
+      .then(function (r) {
+        btn.disabled = false;
+        $('addMsg').className = 'msg';
+        $('addMsg').textContent = r.added + '件の空き枠を登録しました' + (r.skipped ? '（' + r.skipped + '件は登録済みのためスキップ）' : '');
+        refresh();
+      })
+      .catch(function (e) {
+        btn.disabled = false;
+        if (String(e && e.message) === 'AUTH') return showLogin(errText(e));
+        $('addMsg').className = 'msg err'; $('addMsg').textContent = errText(e);
+      });
+  };
+
+  // ログイン済みなら（セッションが残っていれば）そのまま表示
+  $('login').hidden = true;
+  api('admin_data').then(showApp).catch(function () { showLogin(''); });
+</script>
+</body>
+</html>
