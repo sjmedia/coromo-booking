@@ -19,7 +19,7 @@
  */
 import { getStore } from '@netlify/blobs';
 import { createHmac, timingSafeEqual, randomInt } from 'node:crypto';
-import { CONFIG } from '../lib/config.mjs';
+import { CONFIG, calcPrice } from '../lib/config.mjs';
 
 export const config = { path: '/api' };
 
@@ -63,10 +63,14 @@ const handlers = {
       .sort(byKey)
       .map(({ id, date, time }) => ({ id, date, time }));
     return ok({
-      clinicName: CONFIG.CLINIC_NAME_KO,
+      clinicName: CONFIG.CLINIC_NAME_EN,
       address: CONFIG.CLINIC_ADDRESS,
-      doses: CONFIG.DOSES,
-      maxQty: CONFIG.MAX_QTY,
+      products: CONFIG.PRODUCTS,
+      options: CONFIG.OPTIONS,
+      minTotalQty: CONFIG.MIN_TOTAL_QTY,
+      maxQtyPerDose: CONFIG.MAX_QTY_PER_DOSE,
+      discountMinQty: CONFIG.DISCOUNT_MIN_QTY,
+      discountRate: CONFIG.DISCOUNT_RATE,
       slots,
     });
   },
@@ -74,13 +78,21 @@ const handlers = {
   async book(req) {
     const b = await body(req);
     const id = String(b.slotId || '');
-    const dose = String(b.dose || '');
-    const qty = b.qty;
+    const rawItems = b.items && typeof b.items === 'object' && !Array.isArray(b.items) ? b.items : null;
+    const optionIds = Array.isArray(b.options) ? [...new Set(b.options.map(String))] : [];
     const nameEn = String(b.nameEn || '').trim().replace(/\s+/g, ' ').toUpperCase();
     const contact = [...String(b.contact || '').trim()].slice(0, 100).join('');
 
-    if (!CONFIG.DOSES.includes(dose)) throw new ApiError('INVALID_DOSE');
-    if (!Number.isInteger(qty) || qty < 1 || qty > CONFIG.MAX_QTY) throw new ApiError('INVALID_QTY');
+    if (!rawItems) throw new ApiError('INVALID_ITEMS');
+    const items = {};
+    for (const [dose, qty] of Object.entries(rawItems)) {
+      if (!CONFIG.PRODUCTS.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
+      if (!Number.isInteger(qty) || qty < 0 || qty > CONFIG.MAX_QTY_PER_DOSE) throw new ApiError('INVALID_ITEMS');
+      if (qty > 0) items[dose] = qty;
+    }
+    if (optionIds.some((id) => !CONFIG.OPTIONS.some((o) => o.id === id))) throw new ApiError('INVALID_OPTIONS');
+    const price = calcPrice(items, optionIds);
+    if (price.totalQty < CONFIG.MIN_TOTAL_QTY) throw new ApiError('MIN_QTY');
     if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) throw new ApiError('INVALID_NAME');
     if (b.agree !== true) throw new ApiError('NO_CONSENT');
     if (!SLOT_ID.test(id)) throw new ApiError('SLOT_TAKEN', 409);
@@ -96,8 +108,12 @@ const handlers = {
       createdAt: nowKey(0, true),
       date: slot.date,
       time: slot.time,
-      dose,
-      qty,
+      items: price.lines,
+      totalQty: price.totalQty,
+      subtotal: price.subtotal,
+      discount: price.discount,
+      options: price.options,
+      total: price.total,
       nameEn,
       contact,
       status: 'confirmed',
@@ -106,7 +122,8 @@ const handlers = {
     const { modified } = await s.setJSON('claim/' + id, booking, { onlyIfNew: true });
     if (!modified) throw new ApiError('SLOT_TAKEN', 409);
 
-    return ok({ bookingId: booking.bookingId, date: booking.date, time: booking.time, dose, qty, nameEn });
+    const { contact: _c, status: _s, createdAt: _t, ...publicView } = booking;
+    return ok(publicView);
   },
 
   // ---------- 先生用（管理ページ） ----------
@@ -251,9 +268,13 @@ const handlers = {
     const rows = (await mapLimit(keys, 20, (k) => s.get(k, { type: 'json' })))
       .filter((x) => x && x.bookingId)
       .sort((a, b) => (a.date + a.time + a.createdAt).localeCompare(b.date + b.time + b.createdAt));
-    const header = ['予約番号', '受付日時', '日付', '時間', '希望容量', '本数', '氏名(英語)', '連絡先', '状態'];
+    const header = ['予約番号', '受付日時', '日付', '時間', '内訳', '本数合計', '小計', '割引', 'オプション', '合計金額', '氏名(英語)', '連絡先', '状態'];
     const lines = [header].concat(rows.map((r) => [
-      r.bookingId, r.createdAt, r.date, r.time, r.dose, r.qty, r.nameEn, r.contact,
+      r.bookingId, r.createdAt, r.date, r.time,
+      (r.items || []).map((l) => `${l.dose}×${l.qty}`).join(' / '),
+      r.totalQty, r.subtotal, r.discount,
+      (r.options || []).map((o) => o.nameJa).join(' / '),
+      r.total, r.nameEn, r.contact,
       r.status === 'confirmed' ? '確定' : 'キャンセル',
     ])).map((cols) => cols.map(csvCell).join(','));
     return new Response('﻿' + lines.join('\r\n') + '\r\n', {

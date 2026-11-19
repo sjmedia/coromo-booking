@@ -1,13 +1,33 @@
 // ===== 設定（ここだけ編集すればOK） =====
 // 管理ページのパスワードはこのファイルではなく、Netlify の環境変数 ADMIN_PASSWORD に設定します。
 export const CONFIG = {
-  CLINIC_NAME_KO: '코로로 클리닉',      // 予約ページ（韓国語）に表示するクリニック名
-  CLINIC_NAME_JA: 'コロロクリニック',    // 管理ページに表示するクリニック名
-  CLINIC_ADDRESS: '',                    // 予約完了画面に表示する住所（例: '北海道札幌市中央区…'）
+  CLINIC_NAME_EN: 'COROMO CLINIC SAPPORO',  // 予約ページ上部に表示
+  CLINIC_NAME_JA: 'コロモクリニック札幌',    // 管理ページに表示
+  CLINIC_ADDRESS: '',                        // 予約完了画面に表示する住所（例: '北海道札幌市中央区…'）
 
+  // ----- マンジャロ（1本あたり・税込） -----
+  // 12.5mg / 15.0mg も受け付ける場合は、下の2行の先頭の // を消してください。
+  PRODUCTS: [
+    { dose: '2.5mg',  price: 3500,  color: '#4a4f55' },
+    { dose: '5.0mg',  price: 6500,  color: '#1e88e5' },
+    { dose: '7.5mg',  price: 10000, color: '#2e9e4f' },
+    { dose: '10mg',   price: 14000, color: '#e53935' },
+    // { dose: '12.5mg', price: 18000, color: '#7b3fa0' },
+    // { dose: '15.0mg', price: 20000, color: '#b0306a' },
+  ],
+  MIN_TOTAL_QTY: 4,       // 容量を混ぜて合計この本数以上から処方可能
+  MAX_QTY_PER_DOSE: 20,   // 1つの容量あたりの上限本数
+  DISCOUNT_MIN_QTY: 10,   // 合計この本数以上で割引
+  DISCOUNT_RATE: 0.10,    // 割引率（マンジャロ代に適用。オプションは対象外）
+
+  // ----- オプション（税込） -----
+  OPTIONS: [
+    { id: 'prescription', nameKo: '영문 처방전 발급', nameJa: '処方箋（英語）', price: 3000 },
+    { id: 'coolbag', nameKo: '보냉제 + 보냉백 세트', nameJa: '保冷バッグ＋保冷剤', price: 500, regularPrice: 1300 },
+  ],
+
+  // ----- 予約枠 -----
   TIMEZONE: 'Asia/Tokyo',
-  DOSES: ['2.5mg', '5.0mg', '7.5mg', '10mg'], // 選択できる希望容量
-  MAX_QTY: 12,                           // 本数の上限
   SLOT_MINUTES: 15,                      // 1枠の長さ（分）
   OPEN_TIME: '10:00',                    // 受付開始
   CLOSE_TIME: '18:00',                   // 受付終了（最終枠は 17:45）
@@ -16,3 +36,19 @@ export const CONFIG = {
   MIN_LEAD_MINUTES: 60,                  // 開始の何分前まで予約を受け付けるか
   ADMIN_MONTHS_AHEAD: 6,                 // 管理ページに何か月先まで表示するか
 };
+
+/** 料金計算（予約ページと同じ計算をサーバーでも行い、こちらを正とする） */
+export function calcPrice(items, optionIds) {
+  const lines = CONFIG.PRODUCTS
+    .map((p) => ({ dose: p.dose, qty: items[p.dose] || 0, unitPrice: p.price }))
+    .filter((l) => l.qty > 0)
+    .map((l) => ({ ...l, amount: l.qty * l.unitPrice }));
+  const totalQty = lines.reduce((s, l) => s + l.qty, 0);
+  const subtotal = lines.reduce((s, l) => s + l.amount, 0);
+  const discount = totalQty >= CONFIG.DISCOUNT_MIN_QTY ? Math.round(subtotal * CONFIG.DISCOUNT_RATE) : 0;
+  const options = CONFIG.OPTIONS
+    .filter((o) => optionIds.includes(o.id))
+    .map((o) => ({ id: o.id, nameKo: o.nameKo, nameJa: o.nameJa, price: o.price }));
+  const optionTotal = options.reduce((s, o) => s + o.price, 0);
+  return { lines, totalQty, subtotal, discount, options, optionTotal, total: subtotal - discount + optionTotal };
+}

@@ -2,6 +2,9 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>予約管理</title>
 <style>
   :root { --main:#1f6f5c; --main-weak:#e7f2ee; --ink:#1d2421; --sub:#66716c; --line:#dfe5e2; --bg:#f6f8f7; --err:#c0392b; }
   * { box-sizing:border-box; }
@@ -30,17 +33,19 @@
   .day { margin-bottom:14px; }
   .day h3 { font-size:14px; margin:0 0 6px; }
   .slots { display:flex; flex-wrap:wrap; gap:6px; }
-  .slot { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:8px; padding:5px 8px; font-size:14px; background:#fff; }
+  .slot { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--line); border-radius:8px; padding:0 0 0 10px; height:38px; font-size:14px; background:#fff; }
+  .slot.booked { padding-right:10px; }
   .slot.booked { background:var(--main-weak); border-color:#b9d9cf; color:var(--main); font-weight:600; }
-  .slot button { border:0; background:none; color:var(--sub); font-size:16px; line-height:1; cursor:pointer; padding:0 2px; }
-  .bk { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:8px; }
+  .slot button { border:0; background:none; color:var(--sub); font-size:18px; line-height:1; cursor:pointer; width:34px; height:36px; }
+  .bk { border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
+  .bk .top { font-size:16px; }
   .bk.cancelled { opacity:.5; }
   .bk .top { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px; font-weight:700; }
   .bk .top span { white-space:nowrap; }
   .bk dl { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:8px 0 0; font-size:14px; }
   .bk dt { color:var(--sub); }
   .bk dd { margin:0; word-break:break-all; }
-  .bk .cancel { margin-top:8px; border:1px solid var(--err); color:var(--err); background:#fff; border-radius:8px; padding:6px 12px; font-size:13px; cursor:pointer; font-family:inherit; }
+  .bk .cancel { margin-top:10px; width:100%; border:1px solid var(--err); color:var(--err); background:#fff; border-radius:10px; padding:11px 12px; font-size:14px; cursor:pointer; font-family:inherit; }
   .empty { color:var(--sub); font-size:14px; }
   .login { max-width:360px; margin:60px auto; }
 </style>
@@ -182,10 +187,13 @@
       var card = el('div', 'bk' + (cancelled ? ' cancelled' : ''));
       var top = el('div', 'top');
       top.appendChild(el('span', '', fmtDate(b.date) + ' ' + b.time));
-      top.appendChild(el('span', '', cancelled ? 'キャンセル済' : 'マンジャロ ' + b.dose + ' × ' + b.qty + '本'));
+      top.appendChild(el('span', '', cancelled ? 'キャンセル済' : '¥' + Number(b.total || 0).toLocaleString('ja-JP')));
       card.appendChild(top);
       var dl = el('dl');
-      [['氏名', b.nameEn], ['希望', b.dose + ' × ' + b.qty + '本'], ['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]].forEach(function (r) {
+      var items = (b.items || []).map(function (l) { return l.dose + ' × ' + l.qty; }).join('、') + '（計' + (b.totalQty || 0) + '本）';
+      var opts = (b.options || []).map(function (o) { return o.nameJa; }).join('、') || 'なし';
+      var money = '¥' + Number(b.total || 0).toLocaleString('ja-JP') + (b.discount ? '（10%割引 -¥' + Number(b.discount).toLocaleString('ja-JP') + ' 適用後）' : '');
+      [['氏名', b.nameEn], ['内訳', items], ['オプション', opts], ['合計', money], ['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]].forEach(function (r) {
         dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1]));
       });
       card.appendChild(dl);
