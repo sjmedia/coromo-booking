@@ -31,6 +31,15 @@ class ApiError extends Error {
 }
 
 const SLOT_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}$/;
+// 予約キー: 1人目は claim/<日付>/<HHmm>（従来どおり）、2人目以降は claim/<日付>/<HHmm>-2 …
+const CLAIM_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}(-\d{1,2})?$/;
+const claimId = (slotId, seat) => (seat === 1 ? slotId : slotId + '-' + seat);
+const slotOf = (cid) => cid.slice(0, 15);
+function countBySlot(claimIds) {
+  const c = {};
+  for (const cid of claimIds) c[slotOf(cid)] = (c[slotOf(cid)] || 0) + 1;
+  return c;
+}
 const COOKIE = 'kororo_admin';
 const SESSION_HOURS = 12;
 
@@ -55,18 +64,18 @@ const handlers = {
     const maxDate = dateOffset(CONFIG.DAYS_AHEAD);
     const months = monthPrefixes(dateOffset(0), maxDate);
     const [slotKeys, claimKeys] = await Promise.all([listIds(s, 'slot/', months), listIds(s, 'claim/', months)]);
-    const booked = new Set(claimKeys);
-    const slots = slotKeys
-      .filter((id) => !booked.has(id))
-      .map(parseId)
-      .filter((x) => x.key > minKey && x.date <= maxDate)
+    const count = countBySlot(claimKeys);
+    const slots = [...new Set(slotKeys)]
+      .map((id) => ({ ...parseId(id), remaining: CONFIG.SLOT_CAPACITY - (count[id] || 0) }))
+      .filter((x) => x.remaining > 0 && x.key > minKey && x.date <= maxDate)
       .sort(byKey)
-      .map(({ id, date, time }) => ({ id, date, time }));
+      .map(({ id, date, time, remaining }) => ({ id, date, time, remaining }));
     return ok({
       clinicName: CONFIG.CLINIC_NAME_EN,
       address: CONFIG.CLINIC_ADDRESS,
       products: CONFIG.PRODUCTS,
       options: CONFIG.OPTIONS,
+      slotCapacity: CONFIG.SLOT_CAPACITY,
       minTotalQty: CONFIG.MIN_TOTAL_QTY,
       maxQtyPerDose: CONFIG.MAX_QTY_PER_DOSE,
       discountMinQty: CONFIG.DISCOUNT_MIN_QTY,
@@ -118,9 +127,13 @@ const handlers = {
       contact,
       status: 'confirmed',
     };
-    // 「まだ予約が無いときだけ書き込む」= 同時に押されても1人しか成功しない
-    const { modified } = await s.setJSON('claim/' + id, booking, { onlyIfNew: true });
-    if (!modified) throw new ApiError('SLOT_TAKEN', 409);
+    // 席ごとに「まだ予約が無いときだけ書き込む」= 同時に押されても定員を超えない
+    let taken = false;
+    for (let seat = 1; seat <= CONFIG.SLOT_CAPACITY && !taken; seat++) {
+      const { modified } = await s.setJSON('claim/' + claimId(id, seat), booking, { onlyIfNew: true });
+      taken = modified;
+    }
+    if (!taken) throw new ApiError('SLOT_TAKEN', 409);
 
     const { contact: _c, status: _s, createdAt: _t, ...publicView } = booking;
     return ok(publicView);
@@ -168,13 +181,16 @@ const handlers = {
       listIds(s, 'claim/', months),
       listIds(s, 'cancelled/', months),
     ]);
-    const booked = new Set(claimIds);
+    const count = countBySlot(claimIds);
 
-    const slots = slotIds
+    const slots = [...new Set(slotIds)]
       .map(parseId)
       .filter((x) => x.date >= today)
       .sort(byKey)
-      .map(({ id, date, time }) => ({ id, date, time, status: booked.has(id) ? 'booked' : 'open' }));
+      .map(({ id, date, time }) => {
+        const booked = count[id] || 0;
+        return { id, date, time, booked, capacity: CONFIG.SLOT_CAPACITY, status: booked >= CONFIG.SLOT_CAPACITY ? 'booked' : booked ? 'partial' : 'open' };
+      });
 
     const futureClaims = claimIds.filter((id) => id.slice(0, 10) >= today);
     const futureCancelled = cancelledKeys.filter((k) => k.slice(0, 10) >= today);
@@ -191,6 +207,9 @@ const handlers = {
       slots,
       bookings,
       settings: {
+        capacity: CONFIG.SLOT_CAPACITY,
+        weeklySchedule: CONFIG.WEEKLY_SCHEDULE,
+        scheduleFrom: CONFIG.SCHEDULE_FROM,
         open: CONFIG.OPEN_TIME,
         close: CONFIG.CLOSE_TIME,
         slotMinutes: CONFIG.SLOT_MINUTES,
@@ -231,13 +250,36 @@ const handlers = {
     return ok({ added, skipped: ids.length - added });
   },
 
+  /** 定型スケジュール（config の WEEKLY_SCHEDULE）で枠を登録。管理ページが2週間ずつに分けて呼ぶ */
+  async admin_add_schedule(req) {
+    requireAdmin(req);
+    const b = await body(req);
+    const from = String(b.dateFrom || '');
+    const to = String(b.dateTo || '');
+    if (!validDate(from) || !validDate(to) || to < from) throw new ApiError('日付が正しくありません');
+    if ((utcDate(to) - utcDate(from)) / 86400000 > 31) throw new ApiError('一度に登録できるのは31日分までです');
+
+    const ids = [];
+    for (let d = utcDate(from); d <= utcDate(to); d = new Date(d.getTime() + 86400000)) {
+      const date = d.toISOString().slice(0, 10);
+      for (const [start, last] of CONFIG.WEEKLY_SCHEDULE[d.getUTCDay()] || []) {
+        for (let m = toMin(start); m <= toMin(last); m += CONFIG.SLOT_MINUTES) ids.push(date + '/' + fromMin(m).replace(':', ''));
+      }
+    }
+    const s = store();
+    const results = await mapLimit(ids, 40, (id) => s.set('slot/' + id, '1', { onlyIfNew: true }));
+    const added = results.filter((r) => r && r.modified).length;
+    return ok({ added, skipped: ids.length - added });
+  },
+
   async admin_delete_slot(req) {
     requireAdmin(req);
     const b = await body(req);
     const id = String(b.id || '');
     if (!SLOT_ID.test(id)) throw new ApiError('空き枠が見つかりません');
     const s = store();
-    if (await s.getMetadata('claim/' + id)) throw new ApiError('予約済みの枠は削除できません。先に予約をキャンセルしてください');
+    const claims = await s.list({ prefix: 'claim/' + id });
+    if (claims.blobs.length) throw new ApiError('予約が入っている枠は削除できません。先に予約をキャンセルしてください');
     await s.delete('slot/' + id);
     return ok(true);
   },
@@ -247,7 +289,7 @@ const handlers = {
     const b = await body(req);
     const id = String(b.slotId || '');
     const bookingId = String(b.bookingId || '');
-    if (!SLOT_ID.test(id)) throw new ApiError('予約が見つかりません');
+    if (!CLAIM_ID.test(id)) throw new ApiError('予約が見つかりません');
     const s = store();
     const entry = await s.getWithMetadata('claim/' + id, { type: 'json' });
     if (!entry || !entry.data || entry.data.bookingId !== bookingId) throw new ApiError('予約が見つかりません');

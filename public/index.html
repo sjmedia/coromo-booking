@@ -46,6 +46,8 @@
   .times { display:grid; grid-template-columns:repeat(4, 1fr); gap:7px; }
   .time { border:1.5px solid var(--line); background:#fff; border-radius:10px; height:44px; font-size:15px; font-weight:600; color:var(--ink); cursor:pointer; }
   .time[aria-pressed="true"] { background:var(--navy); border-color:var(--navy); color:#fff; }
+  .time small.left { display:block; font-size:9.5px; font-weight:700; color:var(--red); line-height:1; margin-top:1px; }
+  .time[aria-pressed="true"] small.left { color:#ffd3cf; }
   .period { grid-column:1 / -1; font-size:12px; color:var(--sub); font-weight:700; margin-top:4px; }
   .period:first-child { margin-top:0; }
 
@@ -339,7 +341,7 @@
       b.appendChild(el('div', 'm', i.m + '월'));
       b.appendChild(el('div', 'd', String(i.d)));
       b.appendChild(el('div', 'w' + (i.w === 0 ? ' sun' : i.w === 6 ? ' sat' : ''), WD[i.w]));
-      b.appendChild(el('div', 'c', byDate[d].length + '자리'));
+      b.appendChild(el('div', 'c', byDate[d].reduce(function (n, x) { return n + (x.remaining || 1); }, 0) + '자리'));
       b.onclick = function () { sel.date = d; sel.key = null; $('notice').textContent = ''; render(); };
       box.appendChild(b);
     });
@@ -355,6 +357,7 @@
         var period = s.time < '12:00' ? '오전' : '오후';
         if (period !== lastPeriod) { tbox.appendChild(el('div', 'period', period)); lastPeriod = period; }
         var b = el('button', 'time', s.time); b.type = 'button';
+        if (s.remaining === 1 && DATA.slotCapacity > 1) b.appendChild(el('small', 'left', '1자리 남음'));
         b.setAttribute('aria-pressed', sel.key === s.key ? 'true' : 'false');
         b.onclick = function () { sel.key = s.key; $('notice').textContent = ''; render(); };
         tbox.appendChild(b);

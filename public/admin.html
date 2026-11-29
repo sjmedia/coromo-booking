@@ -34,7 +34,12 @@
   .day h3 { font-size:14px; margin:0 0 6px; }
   .slots { display:flex; flex-wrap:wrap; gap:6px; }
   .slot { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--line); border-radius:8px; padding:0 0 0 10px; height:38px; font-size:14px; background:#fff; }
-  .slot.booked { padding-right:10px; }
+  .slot.booked, .slot.partial { padding-right:10px; }
+  .slot.partial { background:#fff6dc; border-color:#f0d58a; color:#7a5300; font-weight:600; }
+  .slot .cnt { font-size:11px; margin-left:4px; opacity:.8; }
+  .sched { background:var(--main-weak); border-radius:10px; padding:10px 12px; font-size:13.5px; margin-bottom:12px; }
+  .sched div { display:flex; gap:10px; }
+  .sched b { flex:0 0 5.5em; }
   .slot.booked { background:var(--main-weak); border-color:#b9d9cf; color:var(--main); font-weight:600; }
   .slot button { border:0; background:none; color:var(--sub); font-size:18px; line-height:1; cursor:pointer; width:34px; height:36px; }
   .bk { border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:10px; }
@@ -70,7 +75,19 @@
 
   <div id="app" hidden>
     <section>
-      <h2>空き枠を追加</h2>
+      <h2>定型スケジュールで一括登録</h2>
+      <div class="sched" id="schedInfo"></div>
+      <div class="row">
+        <label>開始日<input type="date" id="schFrom"></label>
+        <label>終了日<input type="date" id="schTo"></label>
+      </div>
+      <button class="primary" id="schBtn">この期間の枠をまとめて作成</button>
+      <p class="msg" id="schMsg"></p>
+      <p class="hint" style="margin:8px 0 0">すでにある枠はそのまま残り、重複して作られることはありません。</p>
+    </section>
+
+    <section>
+      <h2>空き枠を個別に追加</h2>
       <div class="row">
         <label>開始日<input type="date" id="dateFrom"></label>
         <label>終了日 <span class="hint">（1日だけなら空欄）</span><input type="date" id="dateTo"></label>
@@ -93,7 +110,7 @@
 
     <section>
       <h2>枠一覧（今日以降）</h2>
-      <p class="hint" style="margin-top:-6px">緑＝予約済み　× で空き枠を削除</p>
+      <p class="hint" style="margin-top:-6px" id="slotLegend">緑＝満席　黄＝一部予約あり　× で予約のない枠を削除</p>
       <div id="slots"></div>
     </section>
   </div>
@@ -162,9 +179,27 @@
     api('admin_data').then(render).catch(onError);
   }
 
+  function iso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function addDays(s, n) { var p = s.split('-').map(Number); return iso(new Date(p[0], p[1] - 1, p[2] + n)); }
+
   function applySettings(st) {
     if (SETTINGS || !st) return;
     SETTINGS = st;
+    // 定型スケジュールの表示と初期値
+    var box = $('schedInfo'); box.innerHTML = '';
+    [[6, 0, '土・日'], [3, 4, 5, '水〜金'], [1, 2, '月・火']].forEach(function (g) {
+      var label = g[g.length - 1], ws = g.slice(0, -1);
+      var ranges = (st.weeklySchedule && st.weeklySchedule[ws[0]]) || [];
+      var row = el('div');
+      row.appendChild(el('b', '', label));
+      row.appendChild(el('span', '', ranges.length ? ranges.map(function (r) { return r[0] + '〜' + r[1]; }).join('、') + '（最終枠の開始時刻まで）' : '休診'));
+      box.appendChild(row);
+    });
+    var capRow = el('div'); capRow.appendChild(el('b', '', '定員')); capRow.appendChild(el('span', '', '15分枠ごとに ' + st.capacity + '名')); box.appendChild(capRow);
+    var today = iso(new Date());
+    var from = st.scheduleFrom && st.scheduleFrom > today ? st.scheduleFrom : today;
+    $('schFrom').value = from;
+    $('schTo').value = addDays(from, 55);
     $('start').value = st.open; $('end').value = st.close;
     Array.prototype.forEach.call(document.querySelectorAll('#weekdays input'), function (c) {
       if (st.closedWeekdays.indexOf(Number(c.value)) >= 0) {
@@ -217,12 +252,14 @@
     Object.keys(days).sort().forEach(function (d) {
       var day = el('div', 'day');
       var list = days[d];
-      var open = list.filter(function (s) { return s.status !== 'booked'; }).length;
-      day.appendChild(el('h3', '', fmtDate(d) + '　空き ' + open + ' / ' + list.length));
+      var cap = list.reduce(function (n, s) { return n + (s.capacity || 1); }, 0);
+      var used = list.reduce(function (n, s) { return n + (s.booked || 0); }, 0);
+      day.appendChild(el('h3', '', fmtDate(d) + '　予約 ' + used + ' / ' + cap));
       var wrap = el('div', 'slots');
       list.forEach(function (s) {
-        var booked = s.status === 'booked';
-        var chip = el('span', 'slot' + (booked ? ' booked' : ''), s.time);
+        var booked = s.booked || 0;
+        var chip = el('span', 'slot' + (s.status === 'booked' ? ' booked' : s.status === 'partial' ? ' partial' : ''), s.time);
+        if ((s.capacity || 1) > 1) chip.appendChild(el('small', 'cnt', booked + '/' + s.capacity));
         if (!booked) {
           var x = el('button', '', '×'); x.title = '削除';
           x.onclick = function () {
@@ -242,6 +279,34 @@
   $('loginBtn').onclick = function () { $('loginErr').textContent = ''; login($('pw').value); };
   $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
   $('reload').onclick = refresh;
+
+  $('schBtn').onclick = function () {
+    var from = $('schFrom').value, to = $('schTo').value, msg = $('schMsg'), btn = $('schBtn');
+    msg.className = 'msg';
+    if (!from || !to || to < from) { msg.className = 'msg err'; msg.textContent = '開始日と終了日を正しく入力してください'; return; }
+    if (addDays(from, 183) < to) { msg.className = 'msg err'; msg.textContent = '一度に作成できるのは半年分までです'; return; }
+    var chunks = [];
+    for (var a = from; a <= to; a = addDays(a, 14)) { var b = addDays(a, 13); chunks.push([a, b > to ? to : b]); }
+    btn.disabled = true;
+    var added = 0, skipped = 0, i = 0;
+    (function next() {
+      if (i >= chunks.length) {
+        btn.disabled = false;
+        msg.textContent = added + '件の枠を作成しました' + (skipped ? '（' + skipped + '件は作成済みのためスキップ）' : '');
+        refresh();
+        return;
+      }
+      msg.textContent = '作成中… ' + chunks[i][0] + '〜' + chunks[i][1] + '（' + (i + 1) + '/' + chunks.length + '）';
+      api('admin_add_schedule', { dateFrom: chunks[i][0], dateTo: chunks[i][1] })
+        .then(function (r) { added += r.added; skipped += r.skipped; i++; next(); })
+        .catch(function (e) {
+          btn.disabled = false;
+          if (String(e && e.message) === 'AUTH') return showLogin(errText(e));
+          msg.className = 'msg err';
+          msg.textContent = errText(e) + '（' + added + '件作成済み。もう一度押すと続きから作成します）';
+        });
+    })();
+  };
   $('logout').onclick = function () { api('admin_logout', {}).then(function () { showLogin(''); }).catch(function () { showLogin(''); }); };
 
   $('addBtn').onclick = function () {
