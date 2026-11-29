@@ -5,6 +5,12 @@ export const CONFIG = {
   CLINIC_NAME_JA: 'コロモクリニック札幌',    // 管理ページに表示
   CLINIC_ADDRESS: '',                        // 予約完了画面に表示する住所（例: '北海道札幌市中央区…'）
 
+  // ----- 予約確認メール -----
+  // 送信には Netlify の環境変数 RESEND_API_KEY と MAIL_FROM（例: COROMO CLINIC <booking@あなたのドメイン>）が必要。
+  // 未設定の間はメールを送らず、予約だけ受け付けます。
+  // 任意: MAIL_BCC（クリニック控えの宛先）、MAIL_REPLY_TO（お客様が返信したときの宛先）
+  MAIL_FOOTER_KO: '',                    // メール末尾に入れる問い合わせ先など（例: '문의: 카카오톡 ID coromo'）
+
   // ----- マンジャロ（1本あたり・税込） -----
   // 12.5mg / 15.0mg も受け付ける場合は、下の2行の先頭の // を消してください。
   PRODUCTS: [
@@ -27,7 +33,8 @@ export const CONFIG = {
   ],
 
   // ----- 予約枠 -----
-  SLOT_CAPACITY: 2,                      // 1つの時間帯（15分枠）に入れる予約の数
+  SLOT_CAPACITY: 2,                      // 1つの時間帯（15分枠）に入れる予約の数（SLOT_CAPACITY_FROM 以降）
+  SLOT_CAPACITY_FROM: '2027-01-03',      // この日から SLOT_CAPACITY 名。それより前の日は1名
 
   // 管理ページ「定型スケジュールで一括登録」の内容（曜日ごと。時刻は「最初の枠〜最後の枠」の開始時刻）
   // 0=日 1=月 2=火 3=水 4=木 5=金 6=土。書いていない曜日（月・火）は休診。
@@ -64,4 +71,9 @@ export function calcPrice(items, optionIds) {
     .map((o) => ({ id: o.id, nameKo: o.nameKo, nameJa: o.nameJa, price: o.price }));
   const optionTotal = options.reduce((s, o) => s + o.price, 0);
   return { lines, totalQty, subtotal, discount, options, optionTotal, total: subtotal - discount + optionTotal };
+}
+
+/** その日の1枠あたりの定員 */
+export function capacityFor(date) {
+  return date >= CONFIG.SLOT_CAPACITY_FROM ? CONFIG.SLOT_CAPACITY : 1;
 }

@@ -13,13 +13,14 @@
  *
  * データの持ち方（Netlify Blobs、ストア名 "kororo-booking"）
  *   slot/<日付>/<HHmm>                 空き枠（先生が登録）
- *   claim/<日付>/<HHmm>                予約（「まだ無いときだけ作成」で書き込むので、1枠に1件しか入らない）
+ *   claim/<日付>/<HHmm>[-2]            予約（席ごとに「まだ無いときだけ作成」で書き込むので、定員を超えない）
+ *   closed/<日付>/<HHmm>               先生が閉じた枠（予約ページに出さない）
  *   cancelled/<日付>/<HHmm>/<予約番号>  キャンセル済みの予約
  *   authfail/<IP>                      ログイン失敗回数
  */
 import { getStore } from '@netlify/blobs';
 import { createHmac, timingSafeEqual, randomInt } from 'node:crypto';
-import { CONFIG, calcPrice } from '../lib/config.mjs';
+import { CONFIG, calcPrice, capacityFor } from '../lib/config.mjs';
 
 export const config = { path: '/api' };
 
@@ -63,13 +64,15 @@ const handlers = {
     const minKey = nowKey(CONFIG.MIN_LEAD_MINUTES);
     const maxDate = dateOffset(CONFIG.DAYS_AHEAD);
     const months = monthPrefixes(dateOffset(0), maxDate);
-    const [slotKeys, claimKeys] = await Promise.all([listIds(s, 'slot/', months), listIds(s, 'claim/', months)]);
+    const [slotKeys, claimKeys, closedKeys] = await Promise.all([listIds(s, 'slot/', months), listIds(s, 'claim/', months), listIds(s, 'closed/', months)]);
     const count = countBySlot(claimKeys);
+    const closed = new Set(closedKeys);
     const slots = [...new Set(slotKeys)]
-      .map((id) => ({ ...parseId(id), remaining: CONFIG.SLOT_CAPACITY - (count[id] || 0) }))
+      .filter((id) => !closed.has(id))
+      .map((id) => ({ ...parseId(id), capacity: capacityFor(id.slice(0, 10)), remaining: capacityFor(id.slice(0, 10)) - (count[id] || 0) }))
       .filter((x) => x.remaining > 0 && x.key > minKey && x.date <= maxDate)
       .sort(byKey)
-      .map(({ id, date, time, remaining }) => ({ id, date, time, remaining }));
+      .map(({ id, date, time, capacity, remaining }) => ({ id, date, time, capacity, remaining }));
     return ok({
       clinicName: CONFIG.CLINIC_NAME_EN,
       address: CONFIG.CLINIC_ADDRESS,
@@ -90,7 +93,7 @@ const handlers = {
     const rawItems = b.items && typeof b.items === 'object' && !Array.isArray(b.items) ? b.items : null;
     const optionIds = Array.isArray(b.options) ? [...new Set(b.options.map(String))] : [];
     const nameEn = String(b.nameEn || '').trim().replace(/\s+/g, ' ').toUpperCase();
-    const contact = [...String(b.contact || '').trim()].slice(0, 100).join('');
+    const contact = String(b.contact || '').trim().toLowerCase();
 
     if (!rawItems) throw new ApiError('INVALID_ITEMS');
     const items = {};
@@ -103,6 +106,7 @@ const handlers = {
     const price = calcPrice(items, optionIds);
     if (price.totalQty < CONFIG.MIN_TOTAL_QTY) throw new ApiError('MIN_QTY');
     if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) throw new ApiError('INVALID_NAME');
+    if (contact.length > 100 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(contact)) throw new ApiError('INVALID_EMAIL');
     if (b.agree !== true) throw new ApiError('NO_CONSENT');
     if (!SLOT_ID.test(id)) throw new ApiError('SLOT_TAKEN', 409);
 
@@ -110,7 +114,8 @@ const handlers = {
     if (slot.key <= nowKey(CONFIG.MIN_LEAD_MINUTES)) throw new ApiError('SLOT_TAKEN', 409);
 
     const s = store();
-    if (!(await s.getMetadata('slot/' + id))) throw new ApiError('SLOT_TAKEN', 409);
+    const [slotMeta, closedMeta] = await Promise.all([s.getMetadata('slot/' + id), s.getMetadata('closed/' + id)]);
+    if (!slotMeta || closedMeta) throw new ApiError('SLOT_TAKEN', 409);
 
     const booking = {
       bookingId: newBookingId(),
@@ -129,14 +134,15 @@ const handlers = {
     };
     // 席ごとに「まだ予約が無いときだけ書き込む」= 同時に押されても定員を超えない
     let taken = false;
-    for (let seat = 1; seat <= CONFIG.SLOT_CAPACITY && !taken; seat++) {
+    for (let seat = 1; seat <= capacityFor(slot.date) && !taken; seat++) {
       const { modified } = await s.setJSON('claim/' + claimId(id, seat), booking, { onlyIfNew: true });
       taken = modified;
     }
     if (!taken) throw new ApiError('SLOT_TAKEN', 409);
 
+    const emailSent = await sendConfirmation(booking);
     const { contact: _c, status: _s, createdAt: _t, ...publicView } = booking;
-    return ok(publicView);
+    return ok({ ...publicView, emailSent });
   },
 
   // ---------- 先生用（管理ページ） ----------
@@ -176,11 +182,13 @@ const handlers = {
     const s = store();
     const today = dateOffset(0);
     const months = monthPrefixes(today, dateOffset(CONFIG.ADMIN_MONTHS_AHEAD * 31));
-    const [slotIds, claimIds, cancelledKeys] = await Promise.all([
+    const [slotIds, claimIds, cancelledKeys, closedIds] = await Promise.all([
       listIds(s, 'slot/', months),
       listIds(s, 'claim/', months),
       listIds(s, 'cancelled/', months),
+      listIds(s, 'closed/', months),
     ]);
+    const closed = new Set(closedIds);
     const count = countBySlot(claimIds);
 
     const slots = [...new Set(slotIds)]
@@ -189,7 +197,9 @@ const handlers = {
       .sort(byKey)
       .map(({ id, date, time }) => {
         const booked = count[id] || 0;
-        return { id, date, time, booked, capacity: CONFIG.SLOT_CAPACITY, status: booked >= CONFIG.SLOT_CAPACITY ? 'booked' : booked ? 'partial' : 'open' };
+        const capacity = capacityFor(date);
+        const status = booked > capacity ? 'over' : booked >= capacity ? 'booked' : booked ? 'partial' : 'open';
+        return { id, date, time, booked, capacity, closed: closed.has(id), status };
       });
 
     const futureClaims = claimIds.filter((id) => id.slice(0, 10) >= today);
@@ -208,6 +218,7 @@ const handlers = {
       bookings,
       settings: {
         capacity: CONFIG.SLOT_CAPACITY,
+        capacityFrom: CONFIG.SLOT_CAPACITY_FROM,
         weeklySchedule: CONFIG.WEEKLY_SCHEDULE,
         scheduleFrom: CONFIG.SCHEDULE_FROM,
         open: CONFIG.OPEN_TIME,
@@ -272,6 +283,17 @@ const handlers = {
     return ok({ added, skipped: ids.length - added });
   },
 
+  /** 枠を閉じる／開ける（予約が入っていても可。入っている予約はそのまま） */
+  async admin_close_slots(req) {
+    requireAdmin(req);
+    const b = await body(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    if (!ids.length || ids.length > 200 || ids.some((id) => !SLOT_ID.test(id))) throw new ApiError('枠の指定が正しくありません');
+    const s = store();
+    await mapLimit(ids, 20, (id) => (b.closed ? s.set('closed/' + id, '1') : s.delete('closed/' + id)));
+    return ok({ count: ids.length });
+  },
+
   async admin_delete_slot(req) {
     requireAdmin(req);
     const b = await body(req);
@@ -281,6 +303,7 @@ const handlers = {
     const claims = await s.list({ prefix: 'claim/' + id });
     if (claims.blobs.length) throw new ApiError('予約が入っている枠は削除できません。先に予約をキャンセルしてください');
     await s.delete('slot/' + id);
+    await s.delete('closed/' + id);
     return ok(true);
   },
 
@@ -328,6 +351,68 @@ const handlers = {
     });
   },
 };
+
+// ---------------------------------------------------------------------------
+// 予約確認メール（Resend）
+
+async function sendConfirmation(bk) {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.MAIL_FROM;
+  if (!key || !from) return false;
+  const W = ['일', '월', '화', '수', '목', '금', '토'];
+  const d = utcDate(bk.date);
+  const when = `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${W[d.getUTCDay()]}) ${bk.time}`;
+  const yen = (n) => '¥' + Number(n).toLocaleString('ja-JP');
+  const rows = [
+    ...bk.items.map((l) => [`마운자로 ${l.dose} × ${l.qty}개`, yen(l.amount)]),
+    ...(bk.discount ? [[`소계 (${bk.totalQty}개)`, yen(bk.subtotal)], [`${Math.round(CONFIG.DISCOUNT_RATE * 100)}% 할인`, '-' + yen(bk.discount)]] : []),
+    ...bk.options.map((o) => [o.nameKo, yen(o.price)]),
+  ];
+  const notes = [
+    '방문 시 여권을 지참해 주세요.',
+    '결제는 내원 시 진행됩니다 (신용카드·현금 등). 금액은 세금 포함입니다.',
+    '최종 처방 여부와 용량·수량은 진료 후 의사가 결정합니다.',
+    '시간은 일본 시간 기준입니다.',
+  ];
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const text = [
+    `${bk.nameEn} 님, 예약이 완료되었습니다.`, '',
+    `예약 번호: ${bk.bookingId}`, `예약 일시: ${when}`, '',
+    ...rows.map(([a, b]) => `${a}  ${b}`), `합계 (세금 포함)  ${yen(bk.total)}`, '',
+    ...(CONFIG.CLINIC_ADDRESS ? [`주소: ${CONFIG.CLINIC_ADDRESS}`, ''] : []),
+    ...notes.map((n) => '※ ' + n),
+    ...(CONFIG.MAIL_FOOTER_KO ? ['', CONFIG.MAIL_FOOTER_KO] : []),
+    '', CONFIG.CLINIC_NAME_EN,
+  ].join('\n');
+  const td = 'padding:6px 0;border-bottom:1px solid #eee';
+  const html = `<div style="font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:520px;margin:0 auto;color:#1d2129;line-height:1.6">
+<div style="background:#1f2d4f;color:#fff;padding:18px 20px;border-radius:12px 12px 0 0"><div style="font-size:12px;letter-spacing:.12em;opacity:.8">${esc(CONFIG.CLINIC_NAME_EN)}</div><div style="font-size:20px;font-weight:700">예약이 완료되었습니다</div></div>
+<div style="border:1px solid #e3e6ec;border-top:0;border-radius:0 0 12px 12px;padding:20px">
+<p style="margin:0 0 14px">${esc(bk.nameEn)} 님, 마운자로 처방 진료 예약이 확정되었습니다.</p>
+<div style="background:#f6f4f0;border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-size:12px;color:#6b7280">예약 번호</div><div style="font-size:22px;font-weight:800;letter-spacing:.05em;color:#1f2d4f">${esc(bk.bookingId)}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${esc(when)}</div></div>
+<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([a, b]) => `<tr><td style="${td};color:#6b7280">${esc(a)}</td><td style="${td};text-align:right">${esc(b)}</td></tr>`).join('')}
+<tr><td style="padding:10px 0;font-weight:800;font-size:16px">합계 (세금 포함)</td><td style="padding:10px 0;text-align:right;font-weight:800;font-size:16px">${esc(yen(bk.total))}</td></tr></table>
+${CONFIG.CLINIC_ADDRESS ? `<p style="margin:12px 0 0;font-size:14px">주소: ${esc(CONFIG.CLINIC_ADDRESS)}</p>` : ''}
+<ul style="font-size:13px;color:#6b7280;padding-left:18px;margin:14px 0 0">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFIG.MAIL_FOOTER_KO)}</p>` : ''}
+</div></div>`;
+  const payload = { from, to: [bk.contact], subject: `[${CONFIG.CLINIC_NAME_EN}] 예약 확인 – ${when}`, html, text };
+  if (process.env.MAIL_BCC) payload.bcc = [process.env.MAIL_BCC];
+  if (process.env.MAIL_REPLY_TO) payload.reply_to = process.env.MAIL_REPLY_TO;
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) console.error('mail failed', res.status, await res.text());
+    return res.ok;
+  } catch (e) {
+    console.error('mail error', e);
+    return false;
+  }
+}
 
 // ---------------------------------------------------------------------------
 

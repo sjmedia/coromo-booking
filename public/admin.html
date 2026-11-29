@@ -36,6 +36,17 @@
   .slot { display:inline-flex; align-items:center; gap:2px; border:1px solid var(--line); border-radius:8px; padding:0 0 0 10px; height:38px; font-size:14px; background:#fff; }
   .slot.booked, .slot.partial { padding-right:10px; }
   .slot.partial { background:#fff6dc; border-color:#f0d58a; color:#7a5300; font-weight:600; }
+  .slot.over { background:#fdeceb; border-color:#e8a19b; color:#c0392b; font-weight:700; }
+  .slot.closed { background:#eceeef; border-style:dashed; color:#8a9096; }
+  .slot .t { border:0; background:none; font:inherit; color:inherit; cursor:pointer; padding:0; height:36px; display:inline-flex; align-items:center; gap:3px; }
+  .slot .tag { font-size:10.5px; font-weight:700; background:#8a9096; color:#fff; border-radius:4px; padding:1px 5px; margin-left:4px; line-height:1.4; }
+  .slot, .slot .t, .slot button { flex:0 0 auto; }
+  .slot .t { white-space:nowrap; width:auto; font-size:14px; color:inherit; }
+  .slot.closed .t { padding-right:10px; }
+  .alert { background:#fdeceb; color:#c0392b; border-radius:10px; padding:12px; font-size:14px; font-weight:700; margin-bottom:12px; }
+  .alert:empty { display:none; }
+  .bk.over { border-color:#e8a19b; background:#fffafa; }
+  .bk .warn { color:#c0392b; font-size:13px; font-weight:700; margin-top:4px; }
   .slot .cnt { font-size:11px; margin-left:4px; opacity:.8; }
   .sched { background:var(--main-weak); border-radius:10px; padding:10px 12px; font-size:13.5px; margin-bottom:12px; }
   .sched div { display:flex; gap:10px; }
@@ -74,6 +85,23 @@
   </section>
 
   <div id="app" hidden>
+    <div class="alert" id="overAlert"></div>
+
+    <section>
+      <h2>枠を閉じる／開ける</h2>
+      <p class="hint" style="margin:-6px 0 12px">閉じた枠は予約ページに出なくなります。すでに入っている予約はそのまま残ります。1枠だけなら、下の枠一覧で時刻をタップしても切り替えられます。</p>
+      <div class="row">
+        <label>日付<input type="date" id="clDate"></label>
+        <label>開始<input type="time" id="clFrom" step="900" value="09:00"></label>
+        <label>終了（この時刻の枠も含む）<input type="time" id="clTo" step="900" value="13:00"></label>
+      </div>
+      <div class="row">
+        <button class="primary" id="clClose" style="flex:1">この範囲を閉じる</button>
+        <button class="primary" id="clOpen" style="flex:1;background:#fff;color:var(--main);border:1px solid var(--main)">この範囲を開ける</button>
+      </div>
+      <p class="msg" id="clMsg"></p>
+    </section>
+
     <section>
       <h2>定型スケジュールで一括登録</h2>
       <div class="sched" id="schedInfo"></div>
@@ -110,7 +138,7 @@
 
     <section>
       <h2>枠一覧（今日以降）</h2>
-      <p class="hint" style="margin-top:-6px" id="slotLegend">緑＝満席　黄＝一部予約あり　× で予約のない枠を削除</p>
+      <p class="hint" style="margin-top:-6px" id="slotLegend">時刻をタップ＝閉じる／開ける　灰色＝閉じた枠　緑＝満席　黄＝一部予約あり　赤＝定員超過　× で予約のない枠を削除</p>
       <div id="slots"></div>
     </section>
   </div>
@@ -195,9 +223,10 @@
       row.appendChild(el('span', '', ranges.length ? ranges.map(function (r) { return r[0] + '〜' + r[1]; }).join('、') + '（最終枠の開始時刻まで）' : '休診'));
       box.appendChild(row);
     });
-    var capRow = el('div'); capRow.appendChild(el('b', '', '定員')); capRow.appendChild(el('span', '', '15分枠ごとに ' + st.capacity + '名')); box.appendChild(capRow);
+    var capRow = el('div'); capRow.appendChild(el('b', '', '定員')); capRow.appendChild(el('span', '', '15分枠ごとに ' + st.capacity + '名（' + (st.capacityFrom || '') + '以降。それより前は1名）')); box.appendChild(capRow);
     var today = iso(new Date());
     var from = st.scheduleFrom && st.scheduleFrom > today ? st.scheduleFrom : today;
+    $('clDate').value = today;
     $('schFrom').value = from;
     $('schTo').value = addDays(from, 55);
     $('start').value = st.open; $('end').value = st.close;
@@ -210,8 +239,14 @@
     $('slotInfo').textContent = '1枠' + st.slotMinutes + '分で登録されます（例: ' + st.open + '〜' + st.close + ' → ' + st.open + ' から ' + st.slotMinutes + '分ごと）';
   }
 
+  var LAST = null;
   function render(data) {
+    LAST = data;
     applySettings(data.settings);
+    var overSlots = {};
+    data.slots.forEach(function (s) { if (s.status === 'over') overSlots[s.id] = s; });
+    var overList = Object.keys(overSlots).map(function (id) { var s = overSlots[id]; return fmtDate(s.date) + ' ' + s.time + '（' + s.booked + '件／定員' + s.capacity + '名）'; });
+    $('overAlert').textContent = overList.length ? '⚠ 定員を超えて予約が入っている枠があります：' + overList.join('、') + '。お客様に時間変更のご連絡をするか、そのまま受け入れるかご判断ください。' : '';
     $('title').textContent = data.clinicName + ' 予約管理';
 
     // 予約一覧
@@ -219,11 +254,13 @@
     if (!data.bookings.length) bk.appendChild(el('p', 'empty', 'まだ予約はありません'));
     data.bookings.forEach(function (b) {
       var cancelled = b.status === 'cancelled';
-      var card = el('div', 'bk' + (cancelled ? ' cancelled' : ''));
+      var isOver = !cancelled && overSlots[String(b.slotId || '').slice(0, 15)];
+      var card = el('div', 'bk' + (cancelled ? ' cancelled' : '') + (isOver ? ' over' : ''));
       var top = el('div', 'top');
       top.appendChild(el('span', '', fmtDate(b.date) + ' ' + b.time));
       top.appendChild(el('span', '', cancelled ? 'キャンセル済' : '¥' + Number(b.total || 0).toLocaleString('ja-JP')));
       card.appendChild(top);
+      if (isOver) card.appendChild(el('div', 'warn', '⚠ この時間は定員（' + isOver.capacity + '名）を超えて予約が入っています'));
       var dl = el('dl');
       var items = (b.items || []).map(function (l) { return l.dose + ' × ' + l.qty; }).join('、') + '（計' + (b.totalQty || 0) + '本）';
       var opts = (b.options || []).map(function (o) { return o.nameJa; }).join('、') || 'なし';
@@ -258,9 +295,19 @@
       var wrap = el('div', 'slots');
       list.forEach(function (s) {
         var booked = s.booked || 0;
-        var chip = el('span', 'slot' + (s.status === 'booked' ? ' booked' : s.status === 'partial' ? ' partial' : ''), s.time);
-        if ((s.capacity || 1) > 1) chip.appendChild(el('small', 'cnt', booked + '/' + s.capacity));
-        if (!booked) {
+        var chip = el('span', 'slot' + (s.status === 'over' ? ' over' : s.status === 'booked' ? ' booked' : s.status === 'partial' ? ' partial' : '') + (s.closed ? ' closed' : ''));
+        var tb = el('button', 't'); tb.type = 'button';
+        tb.appendChild(document.createTextNode(s.time));
+        if ((s.capacity || 1) > 1 || booked > (s.capacity || 1)) tb.appendChild(el('small', 'cnt', booked + '/' + s.capacity));
+        if (s.closed) tb.appendChild(el('span', 'tag', '閉'));
+        tb.onclick = function () {
+          var msg = s.closed ? fmtDate(d) + ' ' + s.time + ' の枠を開けて、予約を受け付けますか？' : fmtDate(d) + ' ' + s.time + ' の枠を閉じますか？' + (booked ? '（入っている予約はそのまま残ります）' : '');
+          if (!confirm(msg)) return;
+          tb.disabled = true;
+          api('admin_close_slots', { ids: [s.id], closed: !s.closed }).then(refresh).catch(function (e) { tb.disabled = false; onError(e); });
+        };
+        chip.appendChild(tb);
+        if (!booked && !s.closed) {
           var x = el('button', '', '×'); x.title = '削除';
           x.onclick = function () {
             if (!confirm(fmtDate(d) + ' ' + s.time + ' の空き枠を削除しますか？')) return;
@@ -279,6 +326,22 @@
   $('loginBtn').onclick = function () { $('loginErr').textContent = ''; login($('pw').value); };
   $('pw').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('loginBtn').click(); });
   $('reload').onclick = refresh;
+
+  function closeRange(closed) {
+    var date = $('clDate').value, from = $('clFrom').value, to = $('clTo').value, msg = $('clMsg');
+    msg.className = 'msg';
+    if (!date || !from || !to || to < from) { msg.className = 'msg err'; msg.textContent = '日付と時刻を正しく入力してください'; return; }
+    var ids = (LAST ? LAST.slots : []).filter(function (s) { return s.date === date && s.time >= from && s.time <= to && !!s.closed !== closed; }).map(function (s) { return s.id; });
+    if (!ids.length) { msg.textContent = closed ? '閉じる枠はありません（すでに閉じているか、枠がありません）' : '開ける枠はありません'; return; }
+    if (!confirm(fmtDate(date) + ' ' + from + '〜' + to + ' の ' + ids.length + '枠を' + (closed ? '閉じ' : '開け') + 'ますか？')) return;
+    $('clClose').disabled = $('clOpen').disabled = true;
+    api('admin_close_slots', { ids: ids, closed: closed })
+      .then(function () { msg.textContent = ids.length + '枠を' + (closed ? '閉じました' : '開けました'); refresh(); })
+      .catch(function (e) { msg.className = 'msg err'; msg.textContent = errText(e); onError(e); })
+      .then(function () { $('clClose').disabled = $('clOpen').disabled = false; });
+  }
+  $('clClose').onclick = function () { closeRange(true); };
+  $('clOpen').onclick = function () { closeRange(false); };
 
   $('schBtn').onclick = function () {
     var from = $('schFrom').value, to = $('schTo').value, msg = $('schMsg'), btn = $('schBtn');
