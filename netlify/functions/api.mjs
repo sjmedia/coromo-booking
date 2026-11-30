@@ -15,6 +15,7 @@
  *   slot/<日付>/<HHmm>                 空き枠（先生が登録）
  *   claim/<日付>/<HHmm>[-2]            予約（席ごとに「まだ無いときだけ作成」で書き込むので、定員を超えない）
  *   closed/<日付>/<HHmm>               先生が閉じた枠（予約ページに出さない）
+ *   cap/<日付>/<HHmm>/<人数>           枠ごとの定員（指定がなければ日付ごとの標準）
  *   cancelled/<日付>/<HHmm>/<予約番号>  キャンセル済みの予約
  *   authfail/<IP>                      ログイン失敗回数
  */
@@ -36,6 +37,12 @@ const SLOT_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}$/;
 const CLAIM_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}(-\d{1,2})?$/;
 const claimId = (slotId, seat) => (seat === 1 ? slotId : slotId + '-' + seat);
 const slotOf = (cid) => cid.slice(0, 15);
+function capMapFrom(capKeys) {
+  const m = {};
+  for (const k of capKeys) m[k.slice(0, 15)] = Number(k.slice(16)) || 1;
+  return m;
+}
+const capOf = (capMap, id) => capMap[id] || capacityFor(id.slice(0, 10));
 function countBySlot(claimIds) {
   const c = {};
   for (const cid of claimIds) c[slotOf(cid)] = (c[slotOf(cid)] || 0) + 1;
@@ -64,12 +71,13 @@ const handlers = {
     const minKey = nowKey(CONFIG.MIN_LEAD_MINUTES);
     const maxDate = dateOffset(CONFIG.DAYS_AHEAD);
     const months = monthPrefixes(dateOffset(0), maxDate);
-    const [slotKeys, claimKeys, closedKeys] = await Promise.all([listIds(s, 'slot/', months), listIds(s, 'claim/', months), listIds(s, 'closed/', months)]);
+    const [slotKeys, claimKeys, closedKeys, capKeys] = await Promise.all([listIds(s, 'slot/', months), listIds(s, 'claim/', months), listIds(s, 'closed/', months), listIds(s, 'cap/', months)]);
+    const capMap = capMapFrom(capKeys);
     const count = countBySlot(claimKeys);
     const closed = new Set(closedKeys);
     const slots = [...new Set(slotKeys)]
       .filter((id) => !closed.has(id))
-      .map((id) => ({ ...parseId(id), capacity: capacityFor(id.slice(0, 10)), remaining: capacityFor(id.slice(0, 10)) - (count[id] || 0) }))
+      .map((id) => ({ ...parseId(id), capacity: capOf(capMap, id), remaining: capOf(capMap, id) - (count[id] || 0) }))
       .filter((x) => x.remaining > 0 && x.key > minKey && x.date <= maxDate)
       .sort(byKey)
       .map(({ id, date, time, capacity, remaining }) => ({ id, date, time, capacity, remaining }));
@@ -114,7 +122,8 @@ const handlers = {
     if (slot.key <= nowKey(CONFIG.MIN_LEAD_MINUTES)) throw new ApiError('SLOT_TAKEN', 409);
 
     const s = store();
-    const [slotMeta, closedMeta] = await Promise.all([s.getMetadata('slot/' + id), s.getMetadata('closed/' + id)]);
+    const [slotMeta, closedMeta, capList] = await Promise.all([s.getMetadata('slot/' + id), s.getMetadata('closed/' + id), s.list({ prefix: 'cap/' + id + '/' })]);
+    const seats = capOf(capMapFrom(capList.blobs.map((x) => x.key.slice(4))), id);
     if (!slotMeta || closedMeta) throw new ApiError('SLOT_TAKEN', 409);
 
     const booking = {
@@ -134,7 +143,7 @@ const handlers = {
     };
     // 席ごとに「まだ予約が無いときだけ書き込む」= 同時に押されても定員を超えない
     let taken = false;
-    for (let seat = 1; seat <= capacityFor(slot.date) && !taken; seat++) {
+    for (let seat = 1; seat <= seats && !taken; seat++) {
       const { modified } = await s.setJSON('claim/' + claimId(id, seat), booking, { onlyIfNew: true });
       taken = modified;
     }
@@ -182,13 +191,15 @@ const handlers = {
     const s = store();
     const today = dateOffset(0);
     const months = monthPrefixes(today, dateOffset(CONFIG.ADMIN_MONTHS_AHEAD * 31));
-    const [slotIds, claimIds, cancelledKeys, closedIds] = await Promise.all([
+    const [slotIds, claimIds, cancelledKeys, closedIds, capKeys] = await Promise.all([
       listIds(s, 'slot/', months),
       listIds(s, 'claim/', months),
       listIds(s, 'cancelled/', months),
       listIds(s, 'closed/', months),
+      listIds(s, 'cap/', months),
     ]);
     const closed = new Set(closedIds);
+    const capMap = capMapFrom(capKeys);
     const count = countBySlot(claimIds);
 
     const slots = [...new Set(slotIds)]
@@ -197,7 +208,7 @@ const handlers = {
       .sort(byKey)
       .map(({ id, date, time }) => {
         const booked = count[id] || 0;
-        const capacity = capacityFor(date);
+        const capacity = capOf(capMap, id);
         const status = booked > capacity ? 'over' : booked >= capacity ? 'booked' : booked ? 'partial' : 'open';
         return { id, date, time, booked, capacity, closed: closed.has(id), status };
       });
@@ -291,6 +302,23 @@ const handlers = {
     if (!ids.length || ids.length > 200 || ids.some((id) => !SLOT_ID.test(id))) throw new ApiError('枠の指定が正しくありません');
     const s = store();
     await mapLimit(ids, 20, (id) => (b.closed ? s.set('closed/' + id, '1') : s.delete('closed/' + id)));
+    return ok({ count: ids.length });
+  },
+
+  /** 枠ごとの定員を変更（capacity を省略 or 0 で標準に戻す） */
+  async admin_set_capacity(req) {
+    requireAdmin(req);
+    const b = await body(req);
+    const ids = Array.isArray(b.ids) ? b.ids.map(String) : [];
+    const cap = Number(b.capacity) || 0;
+    if (!ids.length || ids.length > 200 || ids.some((id) => !SLOT_ID.test(id))) throw new ApiError('枠の指定が正しくありません');
+    if (!Number.isInteger(cap) || cap < 0 || cap > 5) throw new ApiError('定員は1〜5名で指定してください');
+    const s = store();
+    await mapLimit(ids, 10, async (id) => {
+      const old = await s.list({ prefix: 'cap/' + id + '/' });
+      await Promise.all(old.blobs.map((x) => s.delete(x.key)));
+      if (cap && cap !== capacityFor(id.slice(0, 10))) await s.set('cap/' + id + '/' + cap, '1');
+    });
     return ok({ count: ids.length });
   },
 

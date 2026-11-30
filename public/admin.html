@@ -88,7 +88,7 @@
     <div class="alert" id="overAlert"></div>
 
     <section>
-      <h2>枠を閉じる／開ける</h2>
+      <h2>枠を閉じる／開ける／定員を変える</h2>
       <p class="hint" style="margin:-6px 0 12px">閉じた枠は予約ページに出なくなります。すでに入っている予約はそのまま残ります。1枠だけなら、下の枠一覧で時刻をタップしても切り替えられます。</p>
       <div class="row">
         <label>日付<input type="date" id="clDate"></label>
@@ -98,6 +98,12 @@
       <div class="row">
         <button class="primary" id="clClose" style="flex:1">この範囲を閉じる</button>
         <button class="primary" id="clOpen" style="flex:1;background:#fff;color:var(--main);border:1px solid var(--main)">この範囲を開ける</button>
+      </div>
+      <div class="row" style="margin-top:10px;align-items:flex-end">
+        <label style="flex:0 0 110px;margin:0">定員
+          <select id="clCap"><option value="1">1名</option><option value="2" selected>2名</option><option value="3">3名</option></select>
+        </label>
+        <button class="primary" id="clCapBtn" style="flex:1;background:#fff;color:var(--main);border:1px solid var(--main)">この範囲の定員を変更</button>
       </div>
       <p class="msg" id="clMsg"></p>
     </section>
@@ -340,6 +346,19 @@
       .catch(function (e) { msg.className = 'msg err'; msg.textContent = errText(e); onError(e); })
       .then(function () { $('clClose').disabled = $('clOpen').disabled = false; });
   }
+  $('clCapBtn').onclick = function () {
+    var date = $('clDate').value, from = $('clFrom').value, to = $('clTo').value, cap = Number($('clCap').value), msg = $('clMsg');
+    msg.className = 'msg';
+    if (!date || !from || !to || to < from) { msg.className = 'msg err'; msg.textContent = '日付と時刻を正しく入力してください'; return; }
+    var ids = (LAST ? LAST.slots : []).filter(function (s) { return s.date === date && s.time >= from && s.time <= to; }).map(function (s) { return s.id; });
+    if (!ids.length) { msg.textContent = 'この範囲に枠がありません'; return; }
+    if (!confirm(fmtDate(date) + ' ' + from + '〜' + to + ' の ' + ids.length + '枠の定員を ' + cap + '名にしますか？')) return;
+    $('clCapBtn').disabled = true;
+    api('admin_set_capacity', { ids: ids, capacity: cap })
+      .then(function () { msg.textContent = ids.length + '枠の定員を' + cap + '名にしました'; refresh(); })
+      .catch(function (e) { msg.className = 'msg err'; msg.textContent = errText(e); onError(e); })
+      .then(function () { $('clCapBtn').disabled = false; });
+  };
   $('clClose').onclick = function () { closeRange(true); };
   $('clOpen').onclick = function () { closeRange(false); };
 
