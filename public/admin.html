@@ -223,7 +223,7 @@
       row.appendChild(el('span', '', ranges.length ? ranges.map(function (r) { return r[0] + '〜' + r[1]; }).join('、') + '（最終枠の開始時刻まで）' : '休診'));
       box.appendChild(row);
     });
-    var capRow = el('div'); capRow.appendChild(el('b', '', '定員')); capRow.appendChild(el('span', '', '15分枠ごとに ' + st.capacity + '名（' + (st.capacityFrom || '') + '以降。それより前は1名）')); box.appendChild(capRow);
+    var capRow = el('div'); capRow.appendChild(el('b', '', '定員')); capRow.appendChild(el('span', '', '15分枠ごとに ' + (st.capacity > 1 ? st.capacity + '名（' + (st.capacityFrom || '') + '以降。それより前は1名）' : '1名'))); box.appendChild(capRow);
     var today = iso(new Date());
     var from = st.scheduleFrom && st.scheduleFrom > today ? st.scheduleFrom : today;
     $('clDate').value = today;
