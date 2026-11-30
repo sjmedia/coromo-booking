@@ -33,7 +33,7 @@ export const CONFIG = {
   ],
 
   // ----- 予約枠 -----
-  SLOT_CAPACITY: 2,                      // 1つの時間帯（15分枠）に入れる予約の数（SLOT_CAPACITY_FROM 以降）
+  SLOT_CAPACITY: 1,                      // 1つの時間帯（15分枠）に入れる予約の数（SLOT_CAPACITY_FROM 以降）
   SLOT_CAPACITY_FROM: '2027-01-03',      // この日から SLOT_CAPACITY 名。それより前の日は1名
 
   // 管理ページ「定型スケジュールで一括登録」の内容（曜日ごと。時刻は「最初の枠〜最後の枠」の開始時刻）
