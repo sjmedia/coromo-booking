@@ -62,6 +62,9 @@
   .stepper button:disabled { opacity:.3; cursor:default; }
   .stepper output { width:40px; text-align:center; font-size:17px; font-weight:800; }
   .prod.active .stepper { border-color:var(--navy); }
+  .prod.out .dose { opacity:.35; }
+  .prod.out .stepper { opacity:.35; }
+  .soldout { display:inline-block; margin-left:8px; font-size:11.5px; font-weight:800; color:#fff; background:var(--red); border-radius:5px; padding:1px 7px; vertical-align:1px; }
   .progress { margin-top:10px; border-radius:12px; padding:11px 12px; font-size:13.5px; font-weight:700; background:#fff6e0; color:#7a5300; }
   .progress.ok { background:#e8f6ef; color:var(--ok); }
   .progress.sale { background:#fdeceb; color:var(--red); }
@@ -295,13 +298,16 @@
       var info = el('div', 'info');
       var dose = el('div', 'dose', p.dose); dose.style.color = p.color || 'inherit';
       info.appendChild(dose);
-      info.appendChild(el('div', 'price', '1펜 ' + yen(p.price)));
+      var price = el('div', 'price', '1펜 ' + yen(p.price));
+      if (p.soldOut) { price.appendChild(el('span', 'soldout', '품절')); row.classList.add('out'); }
+      info.appendChild(price);
       var st = el('div', 'stepper');
       var minus = el('button', '', '−'); minus.type = 'button'; minus.setAttribute('aria-label', p.dose + ' 줄이기');
       var out = el('output', '', '0');
       var plus = el('button', '', '+'); plus.type = 'button'; plus.setAttribute('aria-label', p.dose + ' 늘리기');
       minus.onclick = function () { var q = sel.items[p.dose] || 0; if (q > 0) { sel.items[p.dose] = q - 1; render(); } };
-      plus.onclick = function () { var q = sel.items[p.dose] || 0; if (q < DATA.maxQtyPerDose) { sel.items[p.dose] = q + 1; render(); } };
+      plus.onclick = function () { var q = sel.items[p.dose] || 0; if (!p.soldOut && q < DATA.maxQtyPerDose) { sel.items[p.dose] = q + 1; render(); } };
+      if (p.soldOut) { minus.disabled = plus.disabled = true; row.dataset.soldout = '1'; }
       st.appendChild(minus); st.appendChild(out); st.appendChild(plus);
       row.appendChild(info); row.appendChild(st);
       box.appendChild(row);
@@ -372,8 +378,9 @@
       var q = sel.items[row.dataset.dose] || 0;
       row.querySelector('output').textContent = q;
       var btns = row.querySelectorAll('button');
-      btns[0].disabled = q <= 0;
-      btns[1].disabled = q >= DATA.maxQtyPerDose;
+      var out = row.dataset.soldout === '1';
+      btns[0].disabled = out || q <= 0;
+      btns[1].disabled = out || q >= DATA.maxQtyPerDose;
       row.classList.toggle('active', q > 0);
     });
     var c = calc();
@@ -416,6 +423,7 @@
     MIN_QTY: '용량을 합계 4개 이상 선택해 주세요.',
     INVALID_ITEMS: '용량과 수량을 다시 선택해 주세요.',
     INVALID_OPTIONS: '옵션을 다시 선택해 주세요.',
+    SOLD_OUT: '품절된 용량이 포함되어 있습니다. 다른 용량을 선택해 주세요.',
     INVALID_EMAIL: '이메일 주소를 정확히 입력해 주세요.',
     NO_CONSENT: '개인정보 수집·이용에 동의해 주세요.'
   };

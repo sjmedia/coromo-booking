@@ -107,6 +107,7 @@ const handlers = {
     const items = {};
     for (const [dose, qty] of Object.entries(rawItems)) {
       if (!CONFIG.PRODUCTS.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
+      if (qty > 0 && CONFIG.PRODUCTS.some((p) => p.dose === dose && p.soldOut)) throw new ApiError('SOLD_OUT');
       if (!Number.isInteger(qty) || qty < 0 || qty > CONFIG.MAX_QTY_PER_DOSE) throw new ApiError('INVALID_ITEMS');
       if (qty > 0) items[dose] = qty;
     }

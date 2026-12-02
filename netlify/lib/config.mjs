@@ -13,8 +13,9 @@ export const CONFIG = {
 
   // ----- マンジャロ（1本あたり・税込） -----
   // 12.5mg / 15.0mg も受け付ける場合は、下の2行の先頭の // を消してください。
+  // 在庫切れにするときは soldOut: true、再開するときは soldOut: false にします。
   PRODUCTS: [
-    { dose: '2.5mg',  price: 3500,  color: '#4a4f55' },
+    { dose: '2.5mg',  price: 3500,  color: '#4a4f55', soldOut: true },
     { dose: '5.0mg',  price: 6500,  color: '#1e88e5' },
     { dose: '7.5mg',  price: 10000, color: '#2e9e4f' },
     { dose: '10mg',   price: 14000, color: '#e53935' },
