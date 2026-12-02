@@ -80,11 +80,24 @@
   .opt .p s { display:block; font-size:11.5px; color:var(--sub); font-weight:400; }
   .opt:has(input:checked) { border-color:var(--navy); background:var(--navy-weak); }
 
+  /* 인원 */
+  .person { border:1.5px solid var(--line); border-radius:14px; padding:14px 12px 12px; margin-bottom:12px; }
+  .person .ph { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+  .person .ph b { font-size:15.5px; }
+  .person .ph .rm { border:1px solid var(--line); background:#fff; color:var(--sub); border-radius:8px; padding:6px 10px; font-size:13px; cursor:pointer; }
+  .person .sub { font-size:13px; font-weight:700; color:var(--sub); margin:14px 0 6px; }
+  .person .ptotal { display:flex; justify-content:space-between; font-weight:800; font-size:15px; border-top:1px dashed var(--line); margin-top:12px; padding-top:10px; }
+  .addp { width:100%; height:50px; border:1.5px dashed var(--navy); background:var(--navy-weak); color:var(--navy); border-radius:12px; font-size:15px; font-weight:800; cursor:pointer; }
+  .addp:disabled { opacity:.4; }
+  .receipt .row.head { margin-top:8px; font-weight:800; }
+  .receipt .row.head span { color:var(--ink) !important; }
+  .receipt .row.ptot span { font-weight:700; color:var(--ink) !important; }
+
   /* 정보 입력 */
   label.field { display:block; font-size:13.5px; font-weight:700; margin:0 0 12px; }
   label.field small { font-weight:400; color:var(--sub); }
   input[type=text], input[type=email] { display:block; width:100%; margin-top:6px; padding:13px 12px; font-size:16px; border:1.5px solid var(--line); border-radius:12px; font-family:inherit; background:#fff; }
-  input#nameEn { text-transform:uppercase; }
+  input.name { text-transform:uppercase; }
   input[type=text]:focus, input[type=email]:focus { outline:none; border-color:var(--navy); }
   .agree { display:flex; gap:10px; align-items:flex-start; font-size:13px; background:var(--navy-weak); padding:12px; border-radius:12px; cursor:pointer; }
   .agree input { width:20px; height:20px; margin:1px 0 0; accent-color:var(--navy); flex:0 0 auto; }
@@ -155,28 +168,20 @@
     </section>
 
     <section id="secQty">
-      <h2><span class="n">3</span>용량·수량 선택</h2>
-      <p class="hint" id="qtyHint">1펜 단위 · 용량을 섞어서 합계 4개 이상부터 처방 가능</p>
-      <div id="products"></div>
-      <div class="progress" id="progress"></div>
-    </section>
-
-    <section id="secOpt">
-      <h2><span class="n">4</span>옵션 <small style="font-weight:400;color:var(--sub);font-size:13px">(선택)</small></h2>
-      <div id="options"></div>
+      <h2><span class="n">3</span>방문 인원·처방 내용</h2>
+      <p class="hint" id="qtyHint">1인당 1펜 단위 · 용량을 섞어서 1인당 4개 이상부터 처방 가능 · 가격은 1펜당 (세금 포함)</p>
+      <div id="people"></div>
+      <button type="button" class="addp" id="addPerson">＋ 동반자 추가 (같은 시간에 함께 방문)</button>
     </section>
 
     <section id="secInfo">
-      <h2><span class="n">5</span>예약자 정보</h2>
-      <label class="field">영문 이름 <small>(여권과 동일하게)</small>
-        <input type="text" id="nameEn" autocomplete="name" placeholder="HONG GILDONG" maxlength="80" autocapitalize="characters" spellcheck="false">
-      </label>
+      <h2><span class="n">4</span>연락처</h2>
       <label class="field">이메일 주소 <small>(필수 · 예약 확인 메일을 보내드립니다)</small>
         <input type="email" id="contact" autocomplete="email" inputmode="email" placeholder="example@naver.com" maxlength="100" autocapitalize="off" spellcheck="false">
       </label>
       <label class="agree">
         <input type="checkbox" id="agree">
-        <span>예약 확인 및 방문 시 본인 확인을 위해 영문 이름과 이메일 주소를 수집·이용하는 것에 동의합니다.</span>
+        <span>예약 확인 및 방문 시 본인 확인을 위해 예약자·동반자의 영문 이름과 이메일 주소를 수집·이용하는 것에 동의합니다.</span>
       </label>
     </section>
 
@@ -201,7 +206,7 @@
     <p class="mailnote" id="doneMail"></p>
     <ul class="notes">
       <li>이 화면을 <b>캡처(스크린샷)</b>해 두세요.</li>
-      <li>방문 시 <b>여권</b>을 지참해 주세요.</li>
+      <li>방문 시 <b>여권</b>을 지참해 주세요. (동반자 포함 전원)</li>
       <li>결제는 내원 시 진행됩니다 (신용카드·현금 등).</li>
       <li>최종 처방 여부와 용량·수량은 진료 후 의사가 결정합니다.</li>
     </ul>
@@ -221,11 +226,15 @@
 <script>
   var DATA = null;
   var byDate = {};
-  var sel = { date: null, key: null, items: {}, options: {} };
+  var sel = { date: null, key: null };
+  var people = [newPerson()];
   var WD = ['일', '월', '화', '수', '목', '금', '토'];
+  function newPerson() { return { name: '', items: {}, options: {} }; }
   function $(id) { return document.getElementById(id); }
   function yen(n) { return '¥' + Number(n).toLocaleString('ja-JP'); }
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function pct() { return Math.round(DATA.discountRate * 100); }
+  function label(i) { return i === 0 ? '예약자 (본인)' : '동반자 ' + i; }
 
   function api(action, payload) {
     var opt = { credentials: 'same-origin' };
@@ -245,30 +254,37 @@
   }
   function fmtDate(d) { var i = dayInfo(d); return i.m + '월 ' + i.d + '일 (' + WD[i.w] + ')'; }
 
-  // ----- 금액 계산（서버와 같은 계산） -----
-  function calc() {
+  // ----- 금액 계산（서버와 같은 계산, 1인 단위） -----
+  function calcPerson(p) {
     var lines = [], totalQty = 0, subtotal = 0;
-    DATA.products.forEach(function (p) {
-      var q = sel.items[p.dose] || 0;
-      if (q > 0) { lines.push({ dose: p.dose, qty: q, unitPrice: p.price, amount: q * p.price }); totalQty += q; subtotal += q * p.price; }
+    DATA.products.forEach(function (pr) {
+      var q = p.items[pr.dose] || 0;
+      if (q > 0) { lines.push({ dose: pr.dose, qty: q, unitPrice: pr.price, amount: q * pr.price }); totalQty += q; subtotal += q * pr.price; }
     });
     var discount = totalQty >= DATA.discountMinQty ? Math.round(subtotal * DATA.discountRate) : 0;
-    var options = DATA.options.filter(function (o) { return sel.options[o.id]; });
+    var options = DATA.options.filter(function (o) { return p.options[o.id]; });
     var optionTotal = options.reduce(function (s, o) { return s + o.price; }, 0);
-    return { lines: lines, totalQty: totalQty, subtotal: subtotal, discount: discount, options: options, total: subtotal - discount + optionTotal };
+    return { nameEn: p.name.trim().replace(/\s+/g, ' ').toUpperCase(), items: lines, totalQty: totalQty, subtotal: subtotal, discount: discount, options: options, total: subtotal - discount + optionTotal };
+  }
+  function calcAll() {
+    var ps = people.map(calcPerson);
+    return { people: ps, totalQty: ps.reduce(function (n, p) { return n + p.totalQty; }, 0), total: ps.reduce(function (n, p) { return n + p.total; }, 0), discount: ps.reduce(function (n, p) { return n + p.discount; }, 0) };
   }
 
-  function renderReceipt(box, c) {
+  function renderReceipt(box, ps, grand) {
     box.innerHTML = '';
     function row(a, b, cls) { var r = el('div', 'row' + (cls ? ' ' + cls : '')); r.appendChild(el('span', '', a)); r.appendChild(el('span', '', b)); box.appendChild(r); }
-    if (!c.lines.length) { box.appendChild(el('div', 'empty', '용량과 수량을 선택해 주세요')); return; }
-    c.lines.forEach(function (l) { row('마운자로 ' + l.dose + ' × ' + l.qty + '개', yen(l.amount)); });
-    if (c.discount) {
-      row('소계 (' + c.totalQty + '개)', yen(c.subtotal));
-      row(Math.round(DATA.discountRate * 100) + '% 할인 (' + DATA.discountMinQty + '개 이상)', '-' + yen(c.discount), 'disc');
-    }
-    c.options.forEach(function (o) { row(o.nameKo, yen(o.price)); });
-    row('합계 (세금 포함)', yen(c.total), 'total');
+    if (!ps.some(function (p) { return p.items.length; })) { box.appendChild(el('div', 'empty', '용량과 수량을 선택해 주세요')); return; }
+    var multi = ps.length > 1;
+    ps.forEach(function (p, i) {
+      if (multi) row(label(i) + (p.nameEn ? ' · ' + p.nameEn : ''), '', 'head');
+      if (!p.items.length) { row('용량 미선택', '-'); return; }
+      p.items.forEach(function (l) { row('마운자로 ' + l.dose + ' × ' + l.qty + '개', yen(l.amount)); });
+      if (p.discount) row(pct() + '% 할인 (' + p.totalQty + '개)', '-' + yen(p.discount), 'disc');
+      p.options.forEach(function (o) { row(o.nameKo, yen(o.price)); });
+      if (multi) row('소계', yen(p.total), 'ptot');
+    });
+    row((multi ? ps.length + '명 ' : '') + '합계 (세금 포함)', yen(grand), 'total');
   }
 
   // ----- 데이터 불러오기 -----
@@ -277,11 +293,12 @@
       .then(function (data) {
         data.slots.forEach(function (s) { s.key = s.date + ' ' + s.time; });
         DATA = data;
+        DATA.maxParty = DATA.maxParty || 1;
         $('clinicName').textContent = data.clinicName;
-        $('badgeSale').textContent = data.discountMinQty + '개 이상 ' + Math.round(data.discountRate * 100) + '% 할인';
-        $('qtyHint').textContent = '1펜 단위 · 용량을 섞어서 합계 ' + data.minTotalQty + '개 이상부터 처방 가능 · 가격은 1펜당 (세금 포함)';
-        buildProducts();
-        buildOptions();
+        $('badgeSale').textContent = '1인 ' + data.discountMinQty + '개 이상 ' + pct() + '% 할인';
+        $('qtyHint').textContent = '1인당 1펜 단위 · 용량을 섞어서 1인당 ' + data.minTotalQty + '개 이상부터 처방 가능 · 1인 ' + data.discountMinQty + '개 이상이면 그 분 금액에서 ' + pct() + '% 할인 · 가격은 1펜당 (세금 포함)';
+        $('addPerson').hidden = DATA.maxParty < 2;
+        buildPeople();
         $('loading').hidden = true;
         $('form').hidden = false;
         $('sticky').hidden = false;
@@ -290,47 +307,83 @@
       .catch(function () { $('loading').textContent = '불러오기에 실패했습니다. 페이지를 새로고침해 주세요.'; });
   }
 
-  function buildProducts() {
-    var box = $('products');
+  // 인원별 카드（추가·삭제 시에만 다시 만든다）
+  function buildPeople() {
+    var box = $('people');
     box.innerHTML = '';
-    DATA.products.forEach(function (p) {
-      var row = el('div', 'prod'); row.dataset.dose = p.dose;
-      var info = el('div', 'info');
-      var dose = el('div', 'dose', p.dose); dose.style.color = p.color || 'inherit';
-      info.appendChild(dose);
-      var price = el('div', 'price', '1펜 ' + yen(p.price));
-      if (p.soldOut) { price.appendChild(el('span', 'soldout', '품절')); row.classList.add('out'); }
-      info.appendChild(price);
-      var st = el('div', 'stepper');
-      var minus = el('button', '', '−'); minus.type = 'button'; minus.setAttribute('aria-label', p.dose + ' 줄이기');
-      var out = el('output', '', '0');
-      var plus = el('button', '', '+'); plus.type = 'button'; plus.setAttribute('aria-label', p.dose + ' 늘리기');
-      minus.onclick = function () { var q = sel.items[p.dose] || 0; if (q > 0) { sel.items[p.dose] = q - 1; render(); } };
-      plus.onclick = function () { var q = sel.items[p.dose] || 0; if (!p.soldOut && q < DATA.maxQtyPerDose) { sel.items[p.dose] = q + 1; render(); } };
-      if (p.soldOut) { minus.disabled = plus.disabled = true; row.dataset.soldout = '1'; }
-      st.appendChild(minus); st.appendChild(out); st.appendChild(plus);
-      row.appendChild(info); row.appendChild(st);
-      box.appendChild(row);
+    people.forEach(function (person, idx) {
+      var card = el('div', 'person'); card.dataset.idx = idx;
+      var ph = el('div', 'ph');
+      ph.appendChild(el('b', '', label(idx)));
+      if (idx > 0) {
+        var rm = el('button', 'rm', '삭제'); rm.type = 'button';
+        rm.onclick = function () { people.splice(idx, 1); buildPeople(); render(); };
+        ph.appendChild(rm);
+      }
+      card.appendChild(ph);
+
+      var f = el('label', 'field', '영문 이름 ');
+      f.appendChild(el('small', '', '(여권과 동일하게)'));
+      var inp = document.createElement('input');
+      inp.type = 'text'; inp.className = 'name'; inp.placeholder = idx === 0 ? 'HONG GILDONG' : 'KIM MINJI'; inp.maxLength = 80;
+      inp.autocomplete = idx === 0 ? 'name' : 'off'; inp.setAttribute('autocapitalize', 'characters'); inp.spellcheck = false;
+      inp.value = person.name;
+      inp.oninput = function () { var v = inp.value.toUpperCase(); if (v !== inp.value) inp.value = v; person.name = inp.value; render(); };
+      f.appendChild(inp);
+      card.appendChild(f);
+
+      card.appendChild(el('div', 'sub', '용량·수량'));
+      DATA.products.forEach(function (p) {
+        var row = el('div', 'prod'); row.dataset.dose = p.dose;
+        var info = el('div', 'info');
+        var dose = el('div', 'dose', p.dose); dose.style.color = p.color || 'inherit';
+        info.appendChild(dose);
+        var price = el('div', 'price', '1펜 ' + yen(p.price));
+        if (p.soldOut) { price.appendChild(el('span', 'soldout', '품절')); row.classList.add('out'); row.dataset.soldout = '1'; }
+        info.appendChild(price);
+        var st = el('div', 'stepper');
+        var minus = el('button', '', '−'); minus.type = 'button'; minus.setAttribute('aria-label', p.dose + ' 줄이기');
+        var out = el('output', '', '0');
+        var plus = el('button', '', '+'); plus.type = 'button'; plus.setAttribute('aria-label', p.dose + ' 늘리기');
+        minus.onclick = function () { var q = person.items[p.dose] || 0; if (q > 0) { person.items[p.dose] = q - 1; render(); } };
+        plus.onclick = function () { var q = person.items[p.dose] || 0; if (!p.soldOut && q < DATA.maxQtyPerDose) { person.items[p.dose] = q + 1; render(); } };
+        st.appendChild(minus); st.appendChild(out); st.appendChild(plus);
+        row.appendChild(info); row.appendChild(st);
+        card.appendChild(row);
+      });
+      card.appendChild(el('div', 'progress'));
+
+      card.appendChild(el('div', 'sub', '옵션 (선택)'));
+      DATA.options.forEach(function (o) {
+        var lab = el('label', 'opt');
+        var cb = document.createElement('input'); cb.type = 'checkbox';
+        cb.checked = !!person.options[o.id];
+        cb.onchange = function () { person.options[o.id] = cb.checked; render(); };
+        lab.appendChild(cb);
+        lab.appendChild(el('span', 't', o.nameKo));
+        var pr = el('span', 'p');
+        if (o.regularPrice) pr.appendChild(el('s', '', '정상가 ' + yen(o.regularPrice)));
+        pr.appendChild(document.createTextNode(yen(o.price)));
+        lab.appendChild(pr);
+        card.appendChild(lab);
+      });
+      var pt = el('div', 'ptotal'); pt.appendChild(el('span', '', '소계')); pt.appendChild(el('span', 'v', '¥0'));
+      card.appendChild(pt);
+      box.appendChild(card);
     });
+    $('addPerson').disabled = people.length >= DATA.maxParty;
+    $('addPerson').textContent = people.length >= DATA.maxParty ? '최대 ' + DATA.maxParty + '명까지 예약할 수 있습니다' : '＋ 동반자 추가 (같은 시간에 함께 방문)';
   }
 
-  function buildOptions() {
-    var box = $('options');
-    box.innerHTML = '';
-    DATA.options.forEach(function (o) {
-      var lab = el('label', 'opt');
-      var cb = document.createElement('input'); cb.type = 'checkbox';
-      cb.checked = !!sel.options[o.id];
-      cb.onchange = function () { sel.options[o.id] = cb.checked; render(); };
-      lab.appendChild(cb);
-      lab.appendChild(el('span', 't', o.nameKo));
-      var p = el('span', 'p');
-      if (o.regularPrice) p.appendChild(el('s', '', '정상가 ' + yen(o.regularPrice)));
-      p.appendChild(document.createTextNode(yen(o.price)));
-      lab.appendChild(p);
-      box.appendChild(lab);
-    });
-  }
+  $('addPerson').addEventListener('click', function () {
+    if (people.length >= DATA.maxParty) return;
+    people.push(newPerson());
+    buildPeople(); render();
+    var cards = document.querySelectorAll('.person');
+    var last = cards[cards.length - 1];
+    window.scrollTo({ top: last.getBoundingClientRect().top + window.pageYOffset - 12, behavior: 'smooth' });
+    last.querySelector('input.name').focus({ preventScroll: true });
+  });
 
   function render() {
     // 날짜
@@ -350,7 +403,7 @@
       b.appendChild(el('div', 'm', i.m + '월'));
       b.appendChild(el('div', 'd', String(i.d)));
       b.appendChild(el('div', 'w' + (i.w === 0 ? ' sun' : i.w === 6 ? ' sat' : ''), WD[i.w]));
-      b.appendChild(el('div', 'c', byDate[d].reduce(function (n, x) { return n + (x.remaining || 1); }, 0) + '자리'));
+      b.appendChild(el('div', 'c', byDate[d].length + '타임'));
       b.onclick = function () { sel.date = d; sel.key = null; $('notice').textContent = ''; render(); };
       box.appendChild(b);
     });
@@ -366,63 +419,62 @@
         var period = s.time < '12:00' ? '오전' : '오후';
         if (period !== lastPeriod) { tbox.appendChild(el('div', 'period', period)); lastPeriod = period; }
         var b = el('button', 'time', s.time); b.type = 'button';
-        if (s.remaining === 1 && s.capacity > 1) b.appendChild(el('small', 'left', '1자리 남음'));
         b.setAttribute('aria-pressed', sel.key === s.key ? 'true' : 'false');
         b.onclick = function () { sel.key = s.key; $('notice').textContent = ''; render(); };
         tbox.appendChild(b);
       });
     }
 
-    // 수량
-    Array.prototype.forEach.call(document.querySelectorAll('.prod'), function (row) {
-      var q = sel.items[row.dataset.dose] || 0;
-      row.querySelector('output').textContent = q;
-      var btns = row.querySelectorAll('button');
-      var out = row.dataset.soldout === '1';
-      btns[0].disabled = out || q <= 0;
-      btns[1].disabled = out || q >= DATA.maxQtyPerDose;
-      row.classList.toggle('active', q > 0);
+    // 인원별
+    var all = calcAll();
+    Array.prototype.forEach.call(document.querySelectorAll('.person'), function (card) {
+      var idx = Number(card.dataset.idx), person = people[idx], c = all.people[idx];
+      Array.prototype.forEach.call(card.querySelectorAll('.prod'), function (row) {
+        var q = person.items[row.dataset.dose] || 0;
+        row.querySelector('output').textContent = q;
+        var btns = row.querySelectorAll('button');
+        var out = row.dataset.soldout === '1';
+        btns[0].disabled = out || q <= 0;
+        btns[1].disabled = out || q >= DATA.maxQtyPerDose;
+        row.classList.toggle('active', q > 0);
+      });
+      var pg = card.querySelector('.progress');
+      pg.innerHTML = '';
+      var target, text;
+      if (c.totalQty < DATA.minTotalQty) {
+        pg.className = 'progress';
+        text = '현재 ' + c.totalQty + '개 · ' + (DATA.minTotalQty - c.totalQty) + '개 더 선택해 주세요 (1인 최소 ' + DATA.minTotalQty + '개)';
+        target = DATA.minTotalQty;
+      } else if (c.totalQty < DATA.discountMinQty) {
+        pg.className = 'progress ok';
+        text = '현재 ' + c.totalQty + '개 · ' + (DATA.discountMinQty - c.totalQty) + '개 더 담으면 ' + pct() + '% 할인!';
+        target = DATA.discountMinQty;
+      } else {
+        pg.className = 'progress sale';
+        text = '현재 ' + c.totalQty + '개 · ' + pct() + '% 할인 적용 중 (-' + yen(c.discount) + ')';
+        target = c.totalQty;
+      }
+      pg.appendChild(document.createTextNode(text));
+      var bar = el('div', 'bar'); var fill = el('i'); fill.style.width = Math.min(100, c.totalQty / target * 100) + '%';
+      bar.appendChild(fill); pg.appendChild(bar);
+      card.querySelector('.ptotal .v').textContent = yen(c.total);
     });
-    var c = calc();
-    var pg = $('progress');
-    pg.innerHTML = '';
-    var target, text;
-    if (c.totalQty < DATA.minTotalQty) {
-      pg.className = 'progress';
-      text = '현재 ' + c.totalQty + '개 · 앞으로 ' + (DATA.minTotalQty - c.totalQty) + '개 더 선택해 주세요 (최소 ' + DATA.minTotalQty + '개)';
-      target = DATA.minTotalQty;
-    } else if (c.totalQty < DATA.discountMinQty) {
-      pg.className = 'progress ok';
-      text = '현재 ' + c.totalQty + '개 · ' + (DATA.discountMinQty - c.totalQty) + '개 더 담으면 ' + Math.round(DATA.discountRate * 100) + '% 할인!';
-      target = DATA.discountMinQty;
-    } else {
-      pg.className = 'progress sale';
-      text = '현재 ' + c.totalQty + '개 · ' + Math.round(DATA.discountRate * 100) + '% 할인 적용 중 (-' + yen(c.discount) + ')';
-      target = c.totalQty;
-    }
-    pg.appendChild(document.createTextNode(text));
-    var bar = el('div', 'bar'); var fill = el('i'); fill.style.width = Math.min(100, c.totalQty / target * 100) + '%';
-    bar.appendChild(fill); pg.appendChild(bar);
 
     // 금액
-    renderReceipt($('receipt'), c);
-    $('stickyTotal').textContent = yen(c.total);
-    var label = c.totalQty ? c.totalQty + '개' + (c.discount ? ' · ' + Math.round(DATA.discountRate * 100) + '% 할인 적용' : '') + (c.options.length ? ' · 옵션 ' + c.options.length + '개' : '') : '합계 (세금 포함)';
-    if (sel.key) label = fmtDate(sel.key.split(' ')[0]) + ' ' + sel.key.split(' ')[1] + ' · ' + label;
-    $('stickyLabel').textContent = label;
+    renderReceipt($('receipt'), all.people, all.total);
+    $('stickyTotal').textContent = yen(all.total);
+    var lab = (people.length > 1 ? people.length + '명 · ' : '') + (all.totalQty ? all.totalQty + '개' + (all.discount ? ' · 할인 적용' : '') : '합계 (세금 포함)');
+    if (sel.key) lab = fmtDate(sel.key.split(' ')[0]) + ' ' + sel.key.split(' ')[1] + ' · ' + lab;
+    $('stickyLabel').textContent = lab;
   }
-
-  $('nameEn').addEventListener('input', function (e) {
-    var v = e.target.value.toUpperCase();
-    if (v !== e.target.value) e.target.value = v;
-  });
 
   var MESSAGES = {
     SLOT_TAKEN: '죄송합니다. 방금 다른 분이 이 시간을 예약했습니다. 다른 시간을 선택해 주세요.',
     INVALID_NAME: '영문 이름을 여권과 동일하게 입력해 주세요.',
-    MIN_QTY: '용량을 합계 4개 이상 선택해 주세요.',
+    MIN_QTY: '1인당 용량을 합계 4개 이상 선택해 주세요.',
     INVALID_ITEMS: '용량과 수량을 다시 선택해 주세요.',
     INVALID_OPTIONS: '옵션을 다시 선택해 주세요.',
+    INVALID_PEOPLE: '인원을 다시 확인해 주세요.',
     SOLD_OUT: '품절된 용량이 포함되어 있습니다. 다른 용량을 선택해 주세요.',
     INVALID_EMAIL: '이메일 주소를 정확히 입력해 주세요.',
     NO_CONSENT: '개인정보 수집·이용에 동의해 주세요.'
@@ -432,20 +484,29 @@
     if (MESSAGES[m]) return { code: m, text: MESSAGES[m] };
     return { code: '', text: '예약에 실패했습니다. 잠시 후 다시 시도해 주세요.' };
   }
+  function scrollToEl(target, offset) { window.scrollTo({ top: target.getBoundingClientRect().top + window.pageYOffset - offset, behavior: 'smooth' }); }
   function goTo(id, msg) {
     $('err').textContent = '';
     $('notice').textContent = msg || '';
-    var target = $(id);
-    window.scrollTo({ top: target.getBoundingClientRect().top + window.pageYOffset - (msg ? 70 : 12), behavior: 'smooth' });
+    scrollToEl($(id), msg ? 70 : 12);
+  }
+  function goToPerson(idx, msg, focusName) {
+    $('err').textContent = '';
+    $('notice').textContent = msg;
+    var card = document.querySelectorAll('.person')[idx];
+    scrollToEl(card, 70);
+    if (focusName) card.querySelector('input.name').focus({ preventScroll: true });
   }
 
   $('submit').addEventListener('click', function () {
-    var c = calc();
-    var nameEn = $('nameEn').value.trim().replace(/\s+/g, ' ').toUpperCase();
+    var all = calcAll();
     if (!sel.date) return goTo('secDate', '날짜를 선택해 주세요.');
     if (!sel.key) return goTo('secTime', '시간을 선택해 주세요.');
-    if (c.totalQty < DATA.minTotalQty) return goTo('secQty', '용량을 합계 ' + DATA.minTotalQty + '개 이상 선택해 주세요. (현재 ' + c.totalQty + '개)');
-    if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) { goTo('secInfo', MESSAGES.INVALID_NAME); $('nameEn').focus({ preventScroll: true }); return; }
+    for (var i = 0; i < all.people.length; i++) {
+      var p = all.people[i];
+      if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(p.nameEn)) return goToPerson(i, label(i) + ': ' + MESSAGES.INVALID_NAME, true);
+      if (p.totalQty < DATA.minTotalQty) return goToPerson(i, label(i) + ': 용량을 합계 ' + DATA.minTotalQty + '개 이상 선택해 주세요. (현재 ' + p.totalQty + '개)');
+    }
     var email = $('contact').value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) { goTo('secInfo', MESSAGES.INVALID_EMAIL); $('contact').focus({ preventScroll: true }); return; }
     if (!$('agree').checked) return goTo('secInfo', MESSAGES.NO_CONSENT);
@@ -457,9 +518,13 @@
     var slot = DATA.slots.filter(function (s) { return s.key === sel.key; })[0];
     api('book', {
       slotId: slot ? slot.id : '',
-      items: sel.items,
-      options: DATA.options.filter(function (o) { return sel.options[o.id]; }).map(function (o) { return o.id; }),
-      nameEn: nameEn,
+      people: people.map(function (p, i) {
+        return {
+          nameEn: all.people[i].nameEn,
+          items: p.items,
+          options: DATA.options.filter(function (o) { return p.options[o.id]; }).map(function (o) { return o.id; })
+        };
+      }),
       contact: email,
       agree: $('agree').checked
     })
@@ -468,8 +533,9 @@
         $('sticky').hidden = true;
         $('done').hidden = false;
         $('doneId').textContent = r.bookingId;
-        $('doneWhen').textContent = fmtDate(r.date) + ' ' + r.time + ' · ' + r.nameEn;
-        renderReceipt($('doneReceipt'), { lines: r.items, totalQty: r.totalQty, subtotal: r.subtotal, discount: r.discount, options: r.options, total: r.total });
+        var ps = r.people && r.people.length ? r.people : [r];
+        $('doneWhen').textContent = fmtDate(r.date) + ' ' + r.time + ' · ' + (ps.length > 1 ? ps.length + '명' : r.nameEn);
+        renderReceipt($('doneReceipt'), ps, r.total);
         $('doneMail').textContent = r.emailSent ? email + ' 로 예약 확인 메일을 보냈습니다. 도착하지 않으면 스팸함을 확인해 주세요.' : '';
         if (DATA.address) { var a = el('li', '', '주소: ' + DATA.address); document.querySelector('#done .notes').appendChild(a); }
         window.scrollTo(0, 0);

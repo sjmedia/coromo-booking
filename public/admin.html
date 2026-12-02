@@ -46,6 +46,8 @@
   .alert { background:#fdeceb; color:#c0392b; border-radius:10px; padding:12px; font-size:14px; font-weight:700; margin-bottom:12px; }
   .alert:empty { display:none; }
   .bk.over { border-color:#e8a19b; background:#fffafa; }
+  .bk .party { display:inline-block; margin-top:6px; font-size:12.5px; font-weight:700; color:var(--main); background:var(--main-weak); border-radius:6px; padding:2px 8px; }
+  .bk dl.pp { border-bottom:1px dashed var(--line); padding-bottom:8px; }
   .bk .warn { color:#c0392b; font-size:13px; font-weight:700; margin-top:4px; }
   .slot .cnt { font-size:11px; margin-left:4px; opacity:.8; }
   .sched { background:var(--main-weak); border-radius:10px; padding:10px 12px; font-size:13.5px; margin-bottom:12px; }
@@ -267,18 +269,28 @@
       top.appendChild(el('span', '', cancelled ? 'キャンセル済' : '¥' + Number(b.total || 0).toLocaleString('ja-JP')));
       card.appendChild(top);
       if (isOver) card.appendChild(el('div', 'warn', '⚠ この時間は定員（' + isOver.capacity + '名）を超えて予約が入っています'));
-      var dl = el('dl');
-      var items = (b.items || []).map(function (l) { return l.dose + ' × ' + l.qty; }).join('、') + '（計' + (b.totalQty || 0) + '本）';
-      var opts = (b.options || []).map(function (o) { return o.nameJa; }).join('、') || 'なし';
-      var money = '¥' + Number(b.total || 0).toLocaleString('ja-JP') + (b.discount ? '（10%割引 -¥' + Number(b.discount).toLocaleString('ja-JP') + ' 適用後）' : '');
-      [['氏名', b.nameEn], ['内訳', items], ['オプション', opts], ['合計', money], ['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]].forEach(function (r) {
-        dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1]));
+      var ps = b.people && b.people.length ? b.people : [b];
+      var yenJ = function (n) { return '¥' + Number(n || 0).toLocaleString('ja-JP'); };
+      if (ps.length > 1) card.appendChild(el('div', 'party', ps.length + '名で来院（本人＋同伴者' + (ps.length - 1) + '名）'));
+      ps.forEach(function (p, i) {
+        var dl = el('dl');
+        var items = (p.items || []).map(function (l) { return l.dose + ' × ' + l.qty; }).join('、') + '（計' + (p.totalQty || 0) + '本）';
+        var opts = (p.options || []).map(function (o) { return o.nameJa; }).join('、') || 'なし';
+        var money = yenJ(p.total) + (p.discount ? '（10%割引 -' + yenJ(p.discount) + ' 適用後）' : '');
+        var rows = [[ps.length > 1 ? (i === 0 ? '本人' : '同伴者' + i) : '氏名', p.nameEn], ['内訳', items], ['オプション', opts], [ps.length > 1 ? '小計' : '合計', money]];
+        rows.forEach(function (r) { dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1])); });
+        if (ps.length > 1) dl.className = 'pp';
+        card.appendChild(dl);
       });
+      var dl = el('dl');
+      var common = [['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]];
+      if (ps.length > 1) common.unshift(['合計', yenJ(b.total) + '（' + ps.length + '名分）']);
+      common.forEach(function (r) { dl.appendChild(el('dt', '', r[0])); dl.appendChild(el('dd', '', r[1])); });
       card.appendChild(dl);
       if (!cancelled) {
         var c = el('button', 'cancel', 'この予約をキャンセル（枠を戻す）');
         c.onclick = function () {
-          if (!confirm(b.nameEn + ' 様の ' + fmtDate(b.date) + ' ' + b.time + ' の予約をキャンセルしますか？')) return;
+          if (!confirm(b.nameEn + ' 様' + (ps.length > 1 ? 'ほか' + (ps.length - 1) + '名' : '') + 'の ' + fmtDate(b.date) + ' ' + b.time + ' の予約をキャンセルしますか？')) return;
           c.disabled = true;
           api('admin_cancel_booking', { slotId: b.slotId, bookingId: b.bookingId }).then(refresh).catch(function (e) { c.disabled = false; onError(e); });
         };

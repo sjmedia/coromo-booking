@@ -37,6 +37,41 @@ const SLOT_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}$/;
 const CLAIM_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}(-\d{1,2})?$/;
 const claimId = (slotId, seat) => (seat === 1 ? slotId : slotId + '-' + seat);
 const slotOf = (cid) => cid.slice(0, 15);
+/** 1人分の入力を検証して料金を計算 */
+function parsePerson(raw) {
+  raw = raw && typeof raw === 'object' ? raw : {};
+  const nameEn = String(raw.nameEn || '').trim().replace(/\s+/g, ' ').toUpperCase();
+  const rawItems = raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items) ? raw.items : null;
+  const optionIds = Array.isArray(raw.options) ? [...new Set(raw.options.map(String))] : [];
+  if (!rawItems) throw new ApiError('INVALID_ITEMS');
+  const items = {};
+  for (const [dose, qty] of Object.entries(rawItems)) {
+    if (!CONFIG.PRODUCTS.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
+    if (qty > 0 && CONFIG.PRODUCTS.some((p) => p.dose === dose && p.soldOut)) throw new ApiError('SOLD_OUT');
+    if (!Number.isInteger(qty) || qty < 0 || qty > CONFIG.MAX_QTY_PER_DOSE) throw new ApiError('INVALID_ITEMS');
+    if (qty > 0) items[dose] = qty;
+  }
+  if (optionIds.some((id) => !CONFIG.OPTIONS.some((o) => o.id === id))) throw new ApiError('INVALID_OPTIONS');
+  const price = calcPrice(items, optionIds);
+  if (price.totalQty < CONFIG.MIN_TOTAL_QTY) throw new ApiError('MIN_QTY');
+  if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) throw new ApiError('INVALID_NAME');
+  return { nameEn, items: price.lines, totalQty: price.totalQty, subtotal: price.subtotal, discount: price.discount, options: price.options, total: price.total };
+}
+const sum = (arr, k) => arr.reduce((n, x) => n + (x[k] || 0), 0);
+function mergeLines(people) {
+  const m = {};
+  for (const p of people) for (const l of p.items) {
+    m[l.dose] = m[l.dose] || { dose: l.dose, qty: 0, unitPrice: l.unitPrice, amount: 0 };
+    m[l.dose].qty += l.qty; m[l.dose].amount += l.amount;
+  }
+  return CONFIG.PRODUCTS.map((p) => m[p.dose]).filter(Boolean);
+}
+/** 旧形式の予約（1人分）も people 形式で扱う */
+function peopleOf(bk) {
+  if (Array.isArray(bk.people) && bk.people.length) return bk.people;
+  return [{ nameEn: bk.nameEn, items: bk.items || [], totalQty: bk.totalQty, subtotal: bk.subtotal, discount: bk.discount, options: bk.options || [], total: bk.total }];
+}
+
 function capMapFrom(capKeys) {
   const m = {};
   for (const k of capKeys) m[k.slice(0, 15)] = Number(k.slice(16)) || 1;
@@ -87,6 +122,7 @@ const handlers = {
       products: CONFIG.PRODUCTS,
       options: CONFIG.OPTIONS,
       slotCapacity: CONFIG.SLOT_CAPACITY,
+      maxParty: CONFIG.MAX_PARTY,
       minTotalQty: CONFIG.MIN_TOTAL_QTY,
       maxQtyPerDose: CONFIG.MAX_QTY_PER_DOSE,
       discountMinQty: CONFIG.DISCOUNT_MIN_QTY,
@@ -98,23 +134,12 @@ const handlers = {
   async book(req) {
     const b = await body(req);
     const id = String(b.slotId || '');
-    const rawItems = b.items && typeof b.items === 'object' && !Array.isArray(b.items) ? b.items : null;
-    const optionIds = Array.isArray(b.options) ? [...new Set(b.options.map(String))] : [];
-    const nameEn = String(b.nameEn || '').trim().replace(/\s+/g, ' ').toUpperCase();
     const contact = String(b.contact || '').trim().toLowerCase();
 
-    if (!rawItems) throw new ApiError('INVALID_ITEMS');
-    const items = {};
-    for (const [dose, qty] of Object.entries(rawItems)) {
-      if (!CONFIG.PRODUCTS.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
-      if (qty > 0 && CONFIG.PRODUCTS.some((p) => p.dose === dose && p.soldOut)) throw new ApiError('SOLD_OUT');
-      if (!Number.isInteger(qty) || qty < 0 || qty > CONFIG.MAX_QTY_PER_DOSE) throw new ApiError('INVALID_ITEMS');
-      if (qty > 0) items[dose] = qty;
-    }
-    if (optionIds.some((id) => !CONFIG.OPTIONS.some((o) => o.id === id))) throw new ApiError('INVALID_OPTIONS');
-    const price = calcPrice(items, optionIds);
-    if (price.totalQty < CONFIG.MIN_TOTAL_QTY) throw new ApiError('MIN_QTY');
-    if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) throw new ApiError('INVALID_NAME');
+    // 本人＋同伴者（旧形式の1人分の送信にも対応）
+    const rawPeople = Array.isArray(b.people) ? b.people : [{ nameEn: b.nameEn, items: b.items, options: b.options }];
+    if (rawPeople.length < 1 || rawPeople.length > CONFIG.MAX_PARTY) throw new ApiError('INVALID_PEOPLE');
+    const people = rawPeople.map(parsePerson);
     if (contact.length > 100 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(contact)) throw new ApiError('INVALID_EMAIL');
     if (b.agree !== true) throw new ApiError('NO_CONSENT');
     if (!SLOT_ID.test(id)) throw new ApiError('SLOT_TAKEN', 409);
@@ -132,13 +157,16 @@ const handlers = {
       createdAt: nowKey(0, true),
       date: slot.date,
       time: slot.time,
-      items: price.lines,
-      totalQty: price.totalQty,
-      subtotal: price.subtotal,
-      discount: price.discount,
-      options: price.options,
-      total: price.total,
-      nameEn,
+      partySize: people.length,
+      people,
+      // 以下は全員分の合計（一覧・CSV用）
+      items: mergeLines(people),
+      totalQty: sum(people, 'totalQty'),
+      subtotal: sum(people, 'subtotal'),
+      discount: sum(people, 'discount'),
+      options: people.flatMap((p) => p.options),
+      total: sum(people, 'total'),
+      nameEn: people[0].nameEn,
       contact,
       status: 'confirmed',
     };
@@ -362,15 +390,18 @@ const handlers = {
     const rows = (await mapLimit(keys, 20, (k) => s.get(k, { type: 'json' })))
       .filter((x) => x && x.bookingId)
       .sort((a, b) => (a.date + a.time + a.createdAt).localeCompare(b.date + b.time + b.createdAt));
-    const header = ['予約番号', '受付日時', '日付', '時間', '内訳', '本数合計', '小計', '割引', 'オプション', '合計金額', '氏名(英語)', '連絡先', '状態'];
-    const lines = [header].concat(rows.map((r) => [
-      r.bookingId, r.createdAt, r.date, r.time,
-      (r.items || []).map((l) => `${l.dose}×${l.qty}`).join(' / '),
-      r.totalQty, r.subtotal, r.discount,
-      (r.options || []).map((o) => o.nameJa).join(' / '),
-      r.total, r.nameEn, r.contact,
-      r.status === 'confirmed' ? '確定' : 'キャンセル',
-    ])).map((cols) => cols.map(csvCell).join(','));
+    const header = ['予約番号', '受付日時', '日付', '時間', '人数', '区分', '氏名(英語)', '内訳', '本数', '小計', '割引', 'オプション', '個人合計', '予約合計', '連絡先', '状態'];
+    const out = [header];
+    for (const r of rows) {
+      const ps = peopleOf(r);
+      ps.forEach((p, i) => out.push([
+        r.bookingId, r.createdAt, r.date, r.time, ps.length, i === 0 ? '本人' : '同伴者' + i, p.nameEn,
+        (p.items || []).map((l) => `${l.dose}×${l.qty}`).join(' / '), p.totalQty, p.subtotal, p.discount,
+        (p.options || []).map((o) => o.nameJa).join(' / '), p.total, r.total, r.contact,
+        r.status === 'confirmed' ? '確定' : 'キャンセル',
+      ]));
+    }
+    const lines = out.map((cols) => cols.map(csvCell).join(','));
     return new Response('﻿' + lines.join('\r\n') + '\r\n', {
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
@@ -392,11 +423,15 @@ async function sendConfirmation(bk) {
   const d = utcDate(bk.date);
   const when = `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${W[d.getUTCDay()]}) ${bk.time}`;
   const yen = (n) => '¥' + Number(n).toLocaleString('ja-JP');
-  const rows = [
-    ...bk.items.map((l) => [`마운자로 ${l.dose} × ${l.qty}개`, yen(l.amount)]),
-    ...(bk.discount ? [[`소계 (${bk.totalQty}개)`, yen(bk.subtotal)], [`${Math.round(CONFIG.DISCOUNT_RATE * 100)}% 할인`, '-' + yen(bk.discount)]] : []),
-    ...bk.options.map((o) => [o.nameKo, yen(o.price)]),
-  ];
+  const ps = peopleOf(bk);
+  const rows = [];
+  ps.forEach((p, i) => {
+    if (ps.length > 1) rows.push([`${i === 0 ? '예약자' : '동반자 ' + i}: ${p.nameEn}`, '', 'head']);
+    p.items.forEach((l) => rows.push([`마운자로 ${l.dose} × ${l.qty}개`, yen(l.amount)]));
+    if (p.discount) rows.push([`${Math.round(CONFIG.DISCOUNT_RATE * 100)}% 할인 (${p.totalQty}개)`, '-' + yen(p.discount)]);
+    p.options.forEach((o) => rows.push([o.nameKo, yen(o.price)]));
+    if (ps.length > 1) rows.push(['소계', yen(p.total), 'sub']);
+  });
   const notes = [
     '방문 시 여권을 지참해 주세요.',
     '결제는 내원 시 진행됩니다 (신용카드·현금 등). 금액은 세금 포함입니다.',
@@ -406,8 +441,8 @@ async function sendConfirmation(bk) {
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const text = [
     `${bk.nameEn} 님, 예약이 완료되었습니다.`, '',
-    `예약 번호: ${bk.bookingId}`, `예약 일시: ${when}`, '',
-    ...rows.map(([a, b]) => `${a}  ${b}`), `합계 (세금 포함)  ${yen(bk.total)}`, '',
+    `예약 번호: ${bk.bookingId}`, `예약 일시: ${when}`, ...(ps.length > 1 ? [`인원: ${ps.length}명`] : []), '',
+    ...rows.map(([a, b, k]) => (k === 'head' ? '\n[' + a + ']' : `${a}  ${b}`)), `합계 (세금 포함)  ${yen(bk.total)}`, '',
     ...(CONFIG.CLINIC_ADDRESS ? [`주소: ${CONFIG.CLINIC_ADDRESS}`, ''] : []),
     ...notes.map((n) => '※ ' + n),
     ...(CONFIG.MAIL_FOOTER_KO ? ['', CONFIG.MAIL_FOOTER_KO] : []),
@@ -418,8 +453,8 @@ async function sendConfirmation(bk) {
 <div style="background:#1f2d4f;color:#fff;padding:18px 20px;border-radius:12px 12px 0 0"><div style="font-size:12px;letter-spacing:.12em;opacity:.8">${esc(CONFIG.CLINIC_NAME_EN)}</div><div style="font-size:20px;font-weight:700">예약이 완료되었습니다</div></div>
 <div style="border:1px solid #e3e6ec;border-top:0;border-radius:0 0 12px 12px;padding:20px">
 <p style="margin:0 0 14px">${esc(bk.nameEn)} 님, 마운자로 처방 진료 예약이 확정되었습니다.</p>
-<div style="background:#f6f4f0;border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-size:12px;color:#6b7280">예약 번호</div><div style="font-size:22px;font-weight:800;letter-spacing:.05em;color:#1f2d4f">${esc(bk.bookingId)}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${esc(when)}</div></div>
-<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([a, b]) => `<tr><td style="${td};color:#6b7280">${esc(a)}</td><td style="${td};text-align:right">${esc(b)}</td></tr>`).join('')}
+<div style="background:#f6f4f0;border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-size:12px;color:#6b7280">예약 번호</div><div style="font-size:22px;font-weight:800;letter-spacing:.05em;color:#1f2d4f">${esc(bk.bookingId)}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${esc(when)}${ps.length > 1 ? ' · ' + ps.length + '명' : ''}</div></div>
+<table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([a, b, k]) => k === 'head' ? `<tr><td colspan="2" style="padding:12px 0 4px;font-weight:800">${esc(a)}</td></tr>` : `<tr><td style="${td};color:#6b7280${k === 'sub' ? ';font-weight:700' : ''}">${esc(a)}</td><td style="${td};text-align:right${k === 'sub' ? ';font-weight:700' : ''}">${esc(b)}</td></tr>`).join('')}
 <tr><td style="padding:10px 0;font-weight:800;font-size:16px">합계 (세금 포함)</td><td style="padding:10px 0;text-align:right;font-weight:800;font-size:16px">${esc(yen(bk.total))}</td></tr></table>
 ${CONFIG.CLINIC_ADDRESS ? `<p style="margin:12px 0 0;font-size:14px">주소: ${esc(CONFIG.CLINIC_ADDRESS)}</p>` : ''}
 <ul style="font-size:13px;color:#6b7280;padding-left:18px;margin:14px 0 0">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>

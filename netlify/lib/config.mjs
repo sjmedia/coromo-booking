@@ -22,9 +22,10 @@ export const CONFIG = {
     // { dose: '12.5mg', price: 18000, color: '#7b3fa0' },
     // { dose: '15.0mg', price: 20000, color: '#b0306a' },
   ],
-  MIN_TOTAL_QTY: 4,       // 容量を混ぜて合計この本数以上から処方可能
+  MAX_PARTY: 5,           // 1件の予約で来院できる人数（本人＋同伴者）
+  MIN_TOTAL_QTY: 4,       // 1人あたり、容量を混ぜて合計この本数以上から処方可能
   MAX_QTY_PER_DOSE: 20,   // 1つの容量あたりの上限本数
-  DISCOUNT_MIN_QTY: 10,   // 合計この本数以上で割引
+  DISCOUNT_MIN_QTY: 10,   // 1人あたり合計この本数以上で、その人の分を割引
   DISCOUNT_RATE: 0.10,    // 割引率（マンジャロ代に適用。オプションは対象外）
 
   // ----- オプション（税込） -----
