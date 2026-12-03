@@ -89,6 +89,9 @@
   .person .ptotal { display:flex; justify-content:space-between; font-weight:800; font-size:15px; border-top:1px dashed var(--line); margin-top:12px; padding-top:10px; }
   .addp { width:100%; height:50px; border:1.5px dashed var(--navy); background:var(--navy-weak); color:var(--navy); border-radius:12px; font-size:15px; font-weight:800; cursor:pointer; }
   .addp:disabled { opacity:.4; }
+  .notices { background:#e8f6ef; color:var(--ok); border-radius:12px; padding:10px 12px; font-size:13px; font-weight:700; margin:0 0 12px; }
+  .notices div + div { margin-top:3px; }
+  .notices:empty { display:none; }
   .receipt .row.head { margin-top:8px; font-weight:800; }
   .receipt .row.head span { color:var(--ink) !important; }
   .receipt .row.ptot span { font-weight:700; color:var(--ink) !important; }
@@ -170,6 +173,7 @@
     <section id="secQty">
       <h2><span class="n">3</span>방문 인원·처방 내용</h2>
       <p class="hint" id="qtyHint">1인당 1펜 단위 · 용량을 섞어서 1인당 4개 이상부터 처방 가능 · 가격은 1펜당 (세금 포함)</p>
+      <div class="notices" id="notices"></div>
       <div id="people"></div>
       <button type="button" class="addp" id="addPerson">＋ 동반자 추가 (같은 시간에 함께 방문)</button>
     </section>
@@ -298,6 +302,8 @@
         $('badgeSale').textContent = '1인 ' + data.discountMinQty + '개 이상 ' + pct() + '% 할인';
         $('qtyHint').textContent = '1인당 1펜 단위 · 용량을 섞어서 1인당 ' + data.minTotalQty + '개 이상부터 처방 가능 · 1인 ' + data.discountMinQty + '개 이상이면 그 분 금액에서 ' + pct() + '% 할인 · 가격은 1펜당 (세금 포함)';
         $('addPerson').hidden = DATA.maxParty < 2;
+        var nb = $('notices'); nb.innerHTML = '';
+        (DATA.notices || []).forEach(function (t) { nb.appendChild(el('div', '', '✓ ' + t)); });
         buildPeople();
         $('loading').hidden = true;
         $('form').hidden = false;
@@ -353,7 +359,7 @@
       });
       card.appendChild(el('div', 'progress'));
 
-      card.appendChild(el('div', 'sub', '옵션 (선택)'));
+      if (DATA.options.length) card.appendChild(el('div', 'sub', '옵션 (선택)'));
       DATA.options.forEach(function (o) {
         var lab = el('label', 'opt');
         var cb = document.createElement('input'); cb.type = 'checkbox';
@@ -476,6 +482,7 @@
     INVALID_OPTIONS: '옵션을 다시 선택해 주세요.',
     INVALID_PEOPLE: '인원을 다시 확인해 주세요.',
     SOLD_OUT: '품절된 용량이 포함되어 있습니다. 다른 용량을 선택해 주세요.',
+    PRICE_CHANGED: '가격이 변경되었습니다. 변경된 금액을 확인한 후 다시 예약해 주세요.',
     INVALID_EMAIL: '이메일 주소를 정확히 입력해 주세요.',
     NO_CONSENT: '개인정보 수집·이용에 동의해 주세요.'
   };
@@ -526,7 +533,8 @@
         };
       }),
       contact: email,
-      agree: $('agree').checked
+      agree: $('agree').checked,
+      expectedTotal: all.total
     })
       .then(function (r) {
         $('form').hidden = true;
@@ -545,9 +553,23 @@
         btn.disabled = false;
         btn.textContent = '예약하기';
         if (m.code === 'SLOT_TAKEN') { sel.key = null; goTo('secDate', m.text); load(); }
+        else if (m.code === 'PRICE_CHANGED') { reloadPricing(m.text); }
         else { goTo('secSum'); $('err').textContent = m.text; }
       });
   });
+
+  // 価格改定をまたいだとき：選択内容はそのままで、新しい価格表を読み直す
+  function reloadPricing(msg) {
+    api('public_data').then(function (data) {
+      data.slots.forEach(function (s) { s.key = s.date + ' ' + s.time; });
+      var keep = DATA; DATA = data; DATA.maxParty = DATA.maxParty || keep.maxParty || 1;
+      people.forEach(function (p) { Object.keys(p.options).forEach(function (id) { if (!DATA.options.some(function (o) { return o.id === id; })) delete p.options[id]; }); });
+      var nb = $('notices'); nb.innerHTML = '';
+      (DATA.notices || []).forEach(function (t) { nb.appendChild(el('div', '', '✓ ' + t)); });
+      buildPeople(); render();
+      goTo('secSum'); $('err').textContent = msg;
+    });
+  }
 
   load();
 </script>

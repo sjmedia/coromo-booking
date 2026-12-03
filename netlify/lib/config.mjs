@@ -28,6 +28,15 @@ export const CONFIG = {
   DISCOUNT_MIN_QTY: 10,   // 1人あたり合計この本数以上で、その人の分を割引
   DISCOUNT_RATE: 0.10,    // 割引率（マンジャロ代に適用。オプションは対象外）
 
+  // ----- 価格改定 -----
+  // from の日時（日本時間）以降に受け付けた予約から、下の価格・オプションに切り替わる。
+  PRICE_UPDATE: {
+    from: '2026-12-03 23:59',
+    prices: { '2.5mg': 4500, '5.0mg': 7500, '7.5mg': 11000, '10mg': 15000, '12.5mg': 19000, '15.0mg': 21000 },
+    hideOptions: ['coolbag', 'prescription'],   // ネット予約で選べなくするオプション
+    noticesKo: ['보냉백 무료 증정', '처방전 발급(¥3,000)은 진료 당일에만 신청 가능합니다'],
+  },
+
   // ----- オプション（税込） -----
   OPTIONS: [
     { id: 'prescription', nameKo: '영문 처방전 발급', nameJa: '処方箋（英語）', price: 3000 },
@@ -59,23 +68,33 @@ export const CONFIG = {
   ADMIN_MONTHS_AHEAD: 6,                 // 管理ページに何か月先まで表示するか
 };
 
+/** その時点で有効な価格表（now: 'YYYY-MM-DD HH:mm'、日本時間） */
+export function pricingAt(now) {
+  const u = CONFIG.PRICE_UPDATE;
+  if (!u || !now || now < u.from) return { products: CONFIG.PRODUCTS, options: CONFIG.OPTIONS, notices: [] };
+  return {
+    products: CONFIG.PRODUCTS.map((p) => (u.prices && u.prices[p.dose] ? { ...p, price: u.prices[p.dose] } : p)),
+    options: CONFIG.OPTIONS.filter((o) => !(u.hideOptions || []).includes(o.id)),
+    notices: u.noticesKo || [],
+  };
+}
+
 /** 料金計算（予約ページと同じ計算をサーバーでも行い、こちらを正とする） */
-export function calcPrice(items, optionIds) {
-  const lines = CONFIG.PRODUCTS
+export function calcPrice(items, optionIds, pricing = pricingAt(null)) {
+  const lines = pricing.products
     .map((p) => ({ dose: p.dose, qty: items[p.dose] || 0, unitPrice: p.price }))
     .filter((l) => l.qty > 0)
     .map((l) => ({ ...l, amount: l.qty * l.unitPrice }));
   const totalQty = lines.reduce((s, l) => s + l.qty, 0);
   const subtotal = lines.reduce((s, l) => s + l.amount, 0);
   const discount = totalQty >= CONFIG.DISCOUNT_MIN_QTY ? Math.round(subtotal * CONFIG.DISCOUNT_RATE) : 0;
-  const options = CONFIG.OPTIONS
+  const options = pricing.options
     .filter((o) => optionIds.includes(o.id))
     .map((o) => ({ id: o.id, nameKo: o.nameKo, nameJa: o.nameJa, price: o.price }));
   const optionTotal = options.reduce((s, o) => s + o.price, 0);
   return { lines, totalQty, subtotal, discount, options, optionTotal, total: subtotal - discount + optionTotal };
 }
 
-/** その日の1枠あたりの定員 */
-export function capacityFor(date) {
+/** その日の1枠あたりの定員 */export function capacityFor(date) {
   return date >= CONFIG.SLOT_CAPACITY_FROM ? CONFIG.SLOT_CAPACITY : 1;
 }

@@ -21,7 +21,7 @@
  */
 import { getStore } from '@netlify/blobs';
 import { createHmac, timingSafeEqual, randomInt } from 'node:crypto';
-import { CONFIG, calcPrice, capacityFor } from '../lib/config.mjs';
+import { CONFIG, calcPrice, capacityFor, pricingAt } from '../lib/config.mjs';
 
 export const config = { path: '/api' };
 
@@ -38,7 +38,7 @@ const CLAIM_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}(-\d{1,2})?$/;
 const claimId = (slotId, seat) => (seat === 1 ? slotId : slotId + '-' + seat);
 const slotOf = (cid) => cid.slice(0, 15);
 /** 1人分の入力を検証して料金を計算 */
-function parsePerson(raw) {
+function parsePerson(raw, pricing) {
   raw = raw && typeof raw === 'object' ? raw : {};
   const nameEn = String(raw.nameEn || '').trim().replace(/\s+/g, ' ').toUpperCase();
   const rawItems = raw.items && typeof raw.items === 'object' && !Array.isArray(raw.items) ? raw.items : null;
@@ -46,13 +46,13 @@ function parsePerson(raw) {
   if (!rawItems) throw new ApiError('INVALID_ITEMS');
   const items = {};
   for (const [dose, qty] of Object.entries(rawItems)) {
-    if (!CONFIG.PRODUCTS.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
-    if (qty > 0 && CONFIG.PRODUCTS.some((p) => p.dose === dose && p.soldOut)) throw new ApiError('SOLD_OUT');
+    if (!pricing.products.some((p) => p.dose === dose)) throw new ApiError('INVALID_ITEMS');
+    if (qty > 0 && pricing.products.some((p) => p.dose === dose && p.soldOut)) throw new ApiError('SOLD_OUT');
     if (!Number.isInteger(qty) || qty < 0 || qty > CONFIG.MAX_QTY_PER_DOSE) throw new ApiError('INVALID_ITEMS');
     if (qty > 0) items[dose] = qty;
   }
-  if (optionIds.some((id) => !CONFIG.OPTIONS.some((o) => o.id === id))) throw new ApiError('INVALID_OPTIONS');
-  const price = calcPrice(items, optionIds);
+  if (optionIds.some((id) => !pricing.options.some((o) => o.id === id))) throw new ApiError('INVALID_OPTIONS');
+  const price = calcPrice(items, optionIds, pricing);
   if (price.totalQty < CONFIG.MIN_TOTAL_QTY) throw new ApiError('MIN_QTY');
   if (!/^[A-Z][A-Z .,'-]{1,79}$/.test(nameEn)) throw new ApiError('INVALID_NAME');
   return { nameEn, items: price.lines, totalQty: price.totalQty, subtotal: price.subtotal, discount: price.discount, options: price.options, total: price.total };
@@ -119,8 +119,7 @@ const handlers = {
     return ok({
       clinicName: CONFIG.CLINIC_NAME_EN,
       address: CONFIG.CLINIC_ADDRESS,
-      products: CONFIG.PRODUCTS,
-      options: CONFIG.OPTIONS,
+      ...(() => { const pr = pricingAt(nowKey(0)); return { products: pr.products, options: pr.options, notices: pr.notices }; })(),
       slotCapacity: CONFIG.SLOT_CAPACITY,
       maxParty: CONFIG.MAX_PARTY,
       minTotalQty: CONFIG.MIN_TOTAL_QTY,
@@ -139,7 +138,10 @@ const handlers = {
     // 本人＋同伴者（旧形式の1人分の送信にも対応）
     const rawPeople = Array.isArray(b.people) ? b.people : [{ nameEn: b.nameEn, items: b.items, options: b.options }];
     if (rawPeople.length < 1 || rawPeople.length > CONFIG.MAX_PARTY) throw new ApiError('INVALID_PEOPLE');
-    const people = rawPeople.map(parsePerson);
+    const pricing = pricingAt(nowKey(0));
+    const people = rawPeople.map((rp) => parsePerson(rp, pricing));
+    // 画面に出ていた金額と違う（価格改定をまたいだ等）なら、確認してもらう
+    if (b.expectedTotal !== undefined && Number(b.expectedTotal) !== sum(people, 'total')) throw new ApiError('PRICE_CHANGED', 409);
     if (contact.length > 100 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(contact)) throw new ApiError('INVALID_EMAIL');
     if (b.agree !== true) throw new ApiError('NO_CONSENT');
     if (!SLOT_ID.test(id)) throw new ApiError('SLOT_TAKEN', 409);
