@@ -33,8 +33,8 @@ export const CONFIG = {
   PRICE_UPDATE: {
     from: '2026-12-03 23:59',
     prices: { '2.5mg': 4500, '5.0mg': 7500, '7.5mg': 11000, '10mg': 15000, '12.5mg': 19000, '15.0mg': 21000 },
-    hideOptions: ['coolbag', 'prescription'],   // ネット予約で選べなくするオプション
-    noticesKo: ['보냉백 무료 증정', '처방전 발급(¥3,000)은 진료 당일에만 신청 가능합니다'],
+    hideOptions: ['coolbag'],                   // ネット予約で選べなくするオプション（保冷バッグは無料プレゼント）
+    noticesKo: ['보냉백 무료 증정'],
   },
 
   // ----- オプション（税込） -----
