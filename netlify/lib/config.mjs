@@ -64,7 +64,7 @@ export const CONFIG = {
   CLOSE_TIME: '18:00',                   // 受付終了（最終枠は 17:45）
   CLOSED_WEEKDAYS: [1, 2],               // 休診日（0=日 1=月 2=火 3=水 4=木 5=金 6=土）
   DAYS_AHEAD: 92,                        // 予約ページに何日先まで表示するか
-  MIN_LEAD_MINUTES: 60,                  // 開始の何分前まで予約を受け付けるか
+  MIN_LEAD_MINUTES: 15,                  // 開始の何分前まで予約を受け付けるか（当日も可）
   ADMIN_MONTHS_AHEAD: 6,                 // 管理ページに何か月先まで表示するか
 };
 
