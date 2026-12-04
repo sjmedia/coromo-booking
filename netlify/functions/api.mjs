@@ -418,9 +418,13 @@ const handlers = {
 // 予約確認メール（Resend）
 
 async function sendConfirmation(bk) {
+  const smtp = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS;
   const key = process.env.RESEND_API_KEY;
-  const from = process.env.MAIL_FROM;
-  if (!key || !from) return false;
+  // SMTP（NAVER・Gmail など）では送信元はログインしたアドレス。表示名は MAIL_FROM_NAME で変更可
+  const from = smtp
+    ? `"${(process.env.MAIL_FROM_NAME || CONFIG.CLINIC_NAME_EN).replace(/"/g, '')}" <${process.env.SMTP_USER}>`
+    : process.env.MAIL_FROM;
+  if (!smtp && !(key && from)) return false;
   const W = ['일', '월', '화', '수', '목', '금', '토'];
   const d = utcDate(bk.date);
   const when = `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${W[d.getUTCDay()]}) ${bk.time}`;
@@ -462,10 +466,30 @@ ${CONFIG.CLINIC_ADDRESS ? `<p style="margin:12px 0 0;font-size:14px">주소: ${e
 <ul style="font-size:13px;color:#6b7280;padding-left:18px;margin:14px 0 0">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
 ${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFIG.MAIL_FOOTER_KO)}</p>` : ''}
 </div></div>`;
-  const payload = { from, to: [bk.contact], subject: `[${CONFIG.CLINIC_NAME_EN}] 예약 확인 – ${when}`, html, text };
-  if (process.env.MAIL_BCC) payload.bcc = [process.env.MAIL_BCC];
-  if (process.env.MAIL_REPLY_TO) payload.reply_to = process.env.MAIL_REPLY_TO;
+  const subject = `[${CONFIG.CLINIC_NAME_EN}] 예약 확인 – ${when}`;
   try {
+    if (smtp) {
+      const { default: nodemailer } = await import('nodemailer');
+      const port = Number(process.env.SMTP_PORT) || 465;
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST,
+        port,
+        secure: port === 465,
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 8000,
+      });
+      await transporter.sendMail({
+        from, to: bk.contact, subject, html, text,
+        ...(process.env.MAIL_BCC ? { bcc: process.env.MAIL_BCC } : {}),
+        ...(process.env.MAIL_REPLY_TO ? { replyTo: process.env.MAIL_REPLY_TO } : {}),
+      });
+      return true;
+    }
+    const payload = { from, to: [bk.contact], subject, html, text };
+    if (process.env.MAIL_BCC) payload.bcc = [process.env.MAIL_BCC];
+    if (process.env.MAIL_REPLY_TO) payload.reply_to = process.env.MAIL_REPLY_TO;
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -475,7 +499,7 @@ ${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFI
     if (!res.ok) console.error('mail failed', res.status, await res.text());
     return res.ok;
   } catch (e) {
-    console.error('mail error', e);
+    console.error('mail error', e && e.message);
     return false;
   }
 }

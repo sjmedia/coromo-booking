@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@netlify/blobs": "^10.7.0"
+    "@netlify/blobs": "^10.7.0",
+    "nodemailer": "^10.6.3"
   }
 }

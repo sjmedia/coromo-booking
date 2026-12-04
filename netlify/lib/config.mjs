@@ -6,7 +6,10 @@ export const CONFIG = {
   CLINIC_ADDRESS: '',                        // 予約完了画面に表示する住所（例: '北海道札幌市中央区…'）
 
   // ----- 予約確認メール -----
-  // 送信には Netlify の環境変数 RESEND_API_KEY と MAIL_FROM（例: COROMO CLINIC <booking@あなたのドメイン>）が必要。
+  // 送信方法は2通り（Netlify の環境変数で設定）
+  //  A) NAVER・Gmail などのメールアカウントから: SMTP_HOST（smtp.naver.com）, SMTP_PORT（465）, SMTP_USER（アドレス）, SMTP_PASS（アプリ用パスワード）
+  //     任意: MAIL_FROM_NAME（差出人の表示名。既定は COROMO CLINIC SAPPORO）
+  //  B) 独自ドメインから: RESEND_API_KEY と MAIL_FROM（例: COROMO CLINIC <booking@あなたのドメイン>）
   // 未設定の間はメールを送らず、予約だけ受け付けます。
   // 任意: MAIL_BCC（クリニック控えの宛先）、MAIL_REPLY_TO（お客様が返信したときの宛先）
   MAIL_FOOTER_KO: '',                    // メール末尾に入れる問い合わせ先など（例: '문의: 카카오톡 ID coromo'）
