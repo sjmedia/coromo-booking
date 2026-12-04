@@ -451,6 +451,7 @@ async function sendConfirmation(bk) {
     ...rows.map(([a, b, k]) => (k === 'head' ? '\n[' + a + ']' : `${a}  ${b}`)), `합계 (세금 포함)  ${yen(bk.total)}`, '',
     ...(CONFIG.CLINIC_ADDRESS ? [`주소: ${CONFIG.CLINIC_ADDRESS}`, ''] : []),
     ...notes.map((n) => '※ ' + n),
+    ...(CONFIG.MAP_URL || CONFIG.ACCESS_KO ? ['', '[오시는 길]', ...(CONFIG.ACCESS_KO ? [CONFIG.ACCESS_KO] : []), ...(CONFIG.MAP_URL ? ['Google 지도: ' + CONFIG.MAP_URL] : [])] : []),
     ...(CONFIG.MAIL_FOOTER_KO ? ['', CONFIG.MAIL_FOOTER_KO] : []),
     '', CONFIG.CLINIC_NAME_EN,
   ].join('\n');
@@ -464,6 +465,11 @@ async function sendConfirmation(bk) {
 <tr><td style="padding:10px 0;font-weight:800;font-size:16px">합계 (세금 포함)</td><td style="padding:10px 0;text-align:right;font-weight:800;font-size:16px">${esc(yen(bk.total))}</td></tr></table>
 ${CONFIG.CLINIC_ADDRESS ? `<p style="margin:12px 0 0;font-size:14px">주소: ${esc(CONFIG.CLINIC_ADDRESS)}</p>` : ''}
 <ul style="font-size:13px;color:#6b7280;padding-left:18px;margin:14px 0 0">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>
+${CONFIG.MAP_URL || CONFIG.ACCESS_KO ? `<div style="margin:18px 0 0;background:#eef1f8;border-radius:10px;padding:14px">
+<div style="font-weight:800;font-size:15px;margin-bottom:4px">📍 오시는 길</div>
+${CONFIG.ACCESS_KO ? `<div style="font-size:14px">${esc(CONFIG.ACCESS_KO)}</div>` : ''}
+${CONFIG.MAP_URL ? `<a href="${esc(CONFIG.MAP_URL)}" style="display:inline-block;margin-top:10px;background:#1f2d4f;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 16px;border-radius:8px">Google 지도에서 보기</a>` : ''}
+</div>` : ''}
 ${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFIG.MAIL_FOOTER_KO)}</p>` : ''}
 </div></div>`;
   const subject = `[${CONFIG.CLINIC_NAME_EN}] 예약 확인 – ${when}`;

@@ -12,6 +12,8 @@ export const CONFIG = {
   //  B) 独自ドメインから: RESEND_API_KEY と MAIL_FROM（例: COROMO CLINIC <booking@あなたのドメイン>）
   // 未設定の間はメールを送らず、予約だけ受け付けます。
   // 任意: MAIL_BCC（クリニック控えの宛先）、MAIL_REPLY_TO（お客様が返信したときの宛先）
+  MAP_URL: 'https://maps.app.goo.gl/Qm1Lz9UzrZHHob3v8',      // 確認メールに載せる Google マップのリンク
+  ACCESS_KO: '삿포로역 지하보도(치카호) 9번 출구에서 도보 30초', // 確認メールに載せる行き方
   MAIL_FOOTER_KO: '',                    // メール末尾に入れる問い合わせ先など（例: '문의: 카카오톡 ID coromo'）
 
   // ----- マンジャロ（1本あたり・税込） -----
