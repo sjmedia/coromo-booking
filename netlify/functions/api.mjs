@@ -37,6 +37,11 @@ const SLOT_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}$/;
 const CLAIM_ID = /^\d{4}-\d{2}-\d{2}\/\d{4}(-\d{1,2})?$/;
 const claimId = (slotId, seat) => (seat === 1 ? slotId : slotId + '-' + seat);
 const slotOf = (cid) => cid.slice(0, 15);
+/** 新規予約の受付終了日時を過ぎたか（日本時間） */
+function isBookingClosed() {
+  return !!CONFIG.BOOKING_CLOSE_AT && nowKey(0) >= CONFIG.BOOKING_CLOSE_AT;
+}
+
 /** 1人分の入力を検証して料金を計算 */
 function parsePerson(raw, pricing) {
   raw = raw && typeof raw === 'object' ? raw : {};
@@ -103,6 +108,7 @@ const handlers = {
   // ---------- 韓国人観光客向け ----------
   async public_data() {
     const s = store();
+    const bookingClosed = isBookingClosed();
     const minKey = nowKey(CONFIG.MIN_LEAD_MINUTES);
     const maxDate = dateOffset(CONFIG.DAYS_AHEAD);
     const months = monthPrefixes(dateOffset(0), maxDate);
@@ -116,10 +122,15 @@ const handlers = {
       .filter((x) => x.remaining > 0 && x.key > minKey && x.date <= maxDate)
       .sort(byKey)
       .map(({ id, date, time, capacity, remaining }) => ({ id, date, time, capacity, remaining }));
+    if (bookingClosed) slots.length = 0;
     return ok({
       clinicName: CONFIG.CLINIC_NAME_EN,
       address: CONFIG.CLINIC_ADDRESS,
       ...(() => { const pr = pricingAt(nowKey(0)); return { products: pr.products, options: pr.options, notices: pr.notices }; })(),
+      bookingCloseAt: CONFIG.BOOKING_CLOSE_AT || '',
+      bookingCloseAtMs: CONFIG.BOOKING_CLOSE_AT ? Date.parse(CONFIG.BOOKING_CLOSE_AT.replace(' ', 'T') + ':00+09:00') : null,
+      bookingClosed,
+      serverNow: Date.now(),
       slotCapacity: CONFIG.SLOT_CAPACITY,
       maxParty: CONFIG.MAX_PARTY,
       minTotalQty: CONFIG.MIN_TOTAL_QTY,
@@ -133,6 +144,7 @@ const handlers = {
   async book(req) {
     const b = await body(req);
     const id = String(b.slotId || '');
+    if (isBookingClosed()) throw new ApiError('BOOKING_CLOSED', 409);
     const contact = String(b.contact || '').trim().toLowerCase();
 
     // 本人＋同伴者（旧形式の1人分の送信にも対応）
