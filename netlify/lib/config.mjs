@@ -73,6 +73,8 @@ export const CONFIG = {
   MIN_LEAD_MINUTES: 15,                  // 開始の何分前まで予約を受け付けるか（当日も可）
   CUSTOMER_CHANGE: true,                 // お客様が予約番号＋メールで自分の予約日時を変更できるか
   CHANGE_LEAD_MINUTES: 15,               // 元の予約時刻の何分前まで変更できるか
+  REMINDER_ENABLED: true,                // 予約日の前日にリマインドメールを送るか
+  REMINDER_HOUR: 10,                     // 前日の何時（日本時間）以降に送るか
   ADMIN_MONTHS_AHEAD: 6,                 // 管理ページに何か月先まで表示するか
 };
 
