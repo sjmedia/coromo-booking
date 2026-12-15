@@ -71,6 +71,8 @@ export const CONFIG = {
   DAYS_AHEAD: 92,                        // 予約ページに何日先まで表示するか
   BOOKING_CLOSE_AT: '',                  // この日時（日本時間）で新規予約の受付を終了。予約ページにカウントダウンを表示。空欄 '' で無効
   MIN_LEAD_MINUTES: 15,                  // 開始の何分前まで予約を受け付けるか（当日も可）
+  CUSTOMER_CHANGE: true,                 // お客様が予約番号＋メールで自分の予約日時を変更できるか
+  CHANGE_LEAD_MINUTES: 15,               // 元の予約時刻の何分前まで変更できるか
   ADMIN_MONTHS_AHEAD: 6,                 // 管理ページに何か月先まで表示するか
 };
 

@@ -3,6 +3,8 @@
  *
  *   GET  /api?action=public_data          予約可能な枠（韓国語ページ用）
  *   POST /api?action=book                 予約
+ *   POST /api?action=lookup_booking       お客様が予約番号＋メールで自分の予約を呼び出す
+ *   POST /api?action=change_booking       お客様が自分の予約を空いている別の枠へ変更
  *   POST /api?action=admin_login          管理ログイン
  *   POST /api?action=admin_logout         管理ログアウト
  *   GET  /api?action=admin_data           枠・予約一覧
@@ -17,6 +19,9 @@
  *   closed/<日付>/<HHmm>               先生が閉じた枠（予約ページに出さない）
  *   cap/<日付>/<HHmm>/<人数>           枠ごとの定員（指定がなければ日付ごとの標準）
  *   cancelled/<日付>/<HHmm>/<予約番号>  キャンセル済みの予約
+ *   bid/<予約番号>                     予約番号 → 予約キー（お客様の予約変更で使う索引）
+ *   lock/<予約番号>                    予約変更の二重実行防止
+ *   lookfail/<IP>                      予約呼び出しの失敗回数
  *   authfail/<IP>                      ログイン失敗回数
  */
 import { getStore } from '@netlify/blobs';
@@ -141,7 +146,7 @@ const handlers = {
     });
   },
 
-  async book(req) {
+  async book(req, context) {
     const b = await body(req);
     const id = String(b.slotId || '');
     if (isBookingClosed()) throw new ApiError('BOOKING_CLOSED', 409);
@@ -185,16 +190,86 @@ const handlers = {
       status: 'confirmed',
     };
     // 席ごとに「まだ予約が無いときだけ書き込む」= 同時に押されても定員を超えない
-    let taken = false;
+    let taken = '';
     for (let seat = 1; seat <= seats && !taken; seat++) {
       const { modified } = await s.setJSON('claim/' + claimId(id, seat), booking, { onlyIfNew: true });
-      taken = modified;
+      if (modified) taken = claimId(id, seat);
     }
     if (!taken) throw new ApiError('SLOT_TAKEN', 409);
+    await s.set('bid/' + booking.bookingId, taken).catch((e) => console.error('index', e && e.message));
 
-    const emailSent = await sendConfirmation(booking);
+    const emailSent = await sendConfirmation(booking, { siteUrl: siteUrl(req, context) });
     const { contact: _c, status: _s, createdAt: _t, ...publicView } = booking;
     return ok({ ...publicView, emailSent });
+  },
+
+  /** お客様: 予約番号＋メール（旧予約は電話番号）で自分の予約を呼び出す */
+  async lookup_booking(req, context) {
+    const b = await body(req);
+    const s = store();
+    const { found } = await verifyCustomer(s, b, req, context);
+    return ok(customerView(found.data));
+  },
+
+  /** お客様: 自分の予約を空いている別の枠へ変更（料金・内容はそのまま、日時だけ変わる） */
+  async change_booking(req, context) {
+    const b = await body(req);
+    if (!CONFIG.CUSTOMER_CHANGE) throw new ApiError('CHANGE_DISABLED', 403);
+    const newId = String(b.slotId || '');
+    const s = store();
+    const { found, bookingId } = await verifyCustomer(s, b, req, context);
+
+    // 二重実行防止（同じ予約の変更が同時に走らないように）
+    const lockKey = 'lock/' + bookingId;
+    let got = (await s.setJSON(lockKey, { at: Date.now() }, { onlyIfNew: true })).modified;
+    if (!got) {
+      const cur = await s.get(lockKey, { type: 'json' });
+      if (!cur || Date.now() - cur.at > 60000) {
+        await s.delete(lockKey);
+        got = (await s.setJSON(lockKey, { at: Date.now() }, { onlyIfNew: true })).modified;
+      }
+    }
+    if (!got) throw new ApiError('BUSY', 409);
+
+    try {
+      // ロック取得後に最新の状態を読み直す
+      const old = await s.get('claim/' + found.cid, { type: 'json' });
+      if (!old || old.bookingId !== bookingId) throw new ApiError('NOT_FOUND', 404);
+      const reason = changeBlockedReason(old);
+      if (reason) throw new ApiError(reason, 409);
+      if (isBookingClosed()) throw new ApiError('BOOKING_CLOSED', 409);
+      if (!SLOT_ID.test(newId)) throw new ApiError('SLOT_TAKEN', 409);
+      if (newId === slotOf(found.cid)) throw new ApiError('SAME_SLOT');
+      const slot = parseId(newId);
+      if (slot.key <= nowKey(CONFIG.MIN_LEAD_MINUTES) || slot.date > dateOffset(CONFIG.DAYS_AHEAD)) throw new ApiError('SLOT_TAKEN', 409);
+      const [slotMeta, closedMeta, capList] = await Promise.all([s.getMetadata('slot/' + newId), s.getMetadata('closed/' + newId), s.list({ prefix: 'cap/' + newId + '/' })]);
+      if (!slotMeta || closedMeta) throw new ApiError('SLOT_TAKEN', 409);
+      const seats = capOf(capMapFrom(capList.blobs.map((x) => x.key.slice(4))), newId);
+
+      const from = old.date + ' ' + old.time;
+      const changedAt = nowKey(0, true);
+      const updated = {
+        ...old,
+        date: slot.date,
+        time: slot.time,
+        changedAt,
+        changes: (Array.isArray(old.changes) ? old.changes : []).concat({ from, to: slot.key, at: changedAt, by: 'customer' }),
+      };
+      // 新しい枠の席を「空いているときだけ」確保 → 取れたら元の枠を空ける
+      let taken = '';
+      for (let seat = 1; seat <= seats && !taken; seat++) {
+        const { modified } = await s.setJSON('claim/' + claimId(newId, seat), updated, { onlyIfNew: true });
+        if (modified) taken = claimId(newId, seat);
+      }
+      if (!taken) throw new ApiError('SLOT_TAKEN', 409);
+      await s.set('bid/' + bookingId, taken);
+      await s.delete('claim/' + found.cid);
+
+      const emailSent = await sendConfirmation(updated, { changedFrom: from, siteUrl: siteUrl(req, context) });
+      return ok({ ...customerView(updated), previous: from, emailSent });
+    } finally {
+      await s.delete(lockKey).catch(() => {});
+    }
   },
 
   // ---------- 先生用（管理ページ） ----------
@@ -393,6 +468,7 @@ const handlers = {
       cancelledAt: nowKey(0, true),
     });
     await s.delete('claim/' + id); // 枠が空きに戻る
+    await s.delete('bid/' + bookingId).catch(() => {});
     return ok(true);
   },
 
@@ -429,7 +505,7 @@ const handlers = {
 // ---------------------------------------------------------------------------
 // 予約確認メール（Resend）
 
-async function sendConfirmation(bk) {
+async function sendConfirmation(bk, opts = {}) {
   const smtp = process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS;
   const key = process.env.RESEND_API_KEY;
   // SMTP（NAVER・Gmail など）では送信元はログインしたアドレス。表示名は MAIL_FROM_NAME で変更可
@@ -441,6 +517,10 @@ async function sendConfirmation(bk) {
   const d = utcDate(bk.date);
   const when = `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 (${W[d.getUTCDay()]}) ${bk.time}`;
   const yen = (n) => '¥' + Number(n).toLocaleString('ja-JP');
+  const changed = !!opts.changedFrom;
+  const whenOf = (key) => { const x = utcDate(key.slice(0, 10)); return `${x.getUTCMonth() + 1}월 ${x.getUTCDate()}일 (${W[x.getUTCDay()]}) ${key.slice(11, 16)}`; };
+  const prevWhen = changed ? whenOf(opts.changedFrom) : '';
+  const changeUrl = CONFIG.CUSTOMER_CHANGE && opts.siteUrl ? `${opts.siteUrl}/change.html?id=${encodeURIComponent(bk.bookingId)}` : '';
   const ps = peopleOf(bk);
   const rows = [];
   ps.forEach((p, i) => {
@@ -458,21 +538,22 @@ async function sendConfirmation(bk) {
   ];
   const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const text = [
-    `${bk.nameEn} 님, 예약이 완료되었습니다.`, '',
-    `예약 번호: ${bk.bookingId}`, `예약 일시: ${when}`, ...(ps.length > 1 ? [`인원: ${ps.length}명`] : []), '',
+    changed ? `${bk.nameEn} 님, 예약 일시가 변경되었습니다.` : `${bk.nameEn} 님, 예약이 완료되었습니다.`, '',
+    `예약 번호: ${bk.bookingId}`, `예약 일시: ${when}`, ...(changed ? [`(변경 전: ${prevWhen})`] : []), ...(ps.length > 1 ? [`인원: ${ps.length}명`] : []), '',
     ...rows.map(([a, b, k]) => (k === 'head' ? '\n[' + a + ']' : `${a}  ${b}`)), `합계 (세금 포함)  ${yen(bk.total)}`, '',
     ...(CONFIG.CLINIC_ADDRESS ? [`주소: ${CONFIG.CLINIC_ADDRESS}`, ''] : []),
     ...notes.map((n) => '※ ' + n),
     ...(CONFIG.MAP_URL || CONFIG.ACCESS_KO ? ['', '[오시는 길]', ...(CONFIG.ACCESS_KO ? [CONFIG.ACCESS_KO] : []), ...(CONFIG.MAP_URL ? ['Google 지도: ' + CONFIG.MAP_URL] : [])] : []),
+    ...(changeUrl ? ['', '[예약 변경]', '예약 일시 변경은 아래 페이지에서 예약 번호와 이메일 주소로 하실 수 있습니다.', changeUrl] : []),
     ...(CONFIG.MAIL_FOOTER_KO ? ['', CONFIG.MAIL_FOOTER_KO] : []),
     '', CONFIG.CLINIC_NAME_EN,
   ].join('\n');
   const td = 'padding:6px 0;border-bottom:1px solid #eee';
   const html = `<div style="font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;max-width:520px;margin:0 auto;color:#1d2129;line-height:1.6">
-<div style="background:#1f2d4f;color:#fff;padding:18px 20px;border-radius:12px 12px 0 0"><div style="font-size:12px;letter-spacing:.12em;opacity:.8">${esc(CONFIG.CLINIC_NAME_EN)}</div><div style="font-size:20px;font-weight:700">예약이 완료되었습니다</div></div>
+<div style="background:#1f2d4f;color:#fff;padding:18px 20px;border-radius:12px 12px 0 0"><div style="font-size:12px;letter-spacing:.12em;opacity:.8">${esc(CONFIG.CLINIC_NAME_EN)}</div><div style="font-size:20px;font-weight:700">${changed ? '예약이 변경되었습니다' : '예약이 완료되었습니다'}</div></div>
 <div style="border:1px solid #e3e6ec;border-top:0;border-radius:0 0 12px 12px;padding:20px">
-<p style="margin:0 0 14px">${esc(bk.nameEn)} 님, 마운자로 처방 진료 예약이 확정되었습니다.</p>
-<div style="background:#f6f4f0;border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-size:12px;color:#6b7280">예약 번호</div><div style="font-size:22px;font-weight:800;letter-spacing:.05em;color:#1f2d4f">${esc(bk.bookingId)}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${esc(when)}${ps.length > 1 ? ' · ' + ps.length + '명' : ''}</div></div>
+<p style="margin:0 0 14px">${esc(bk.nameEn)} 님, ${changed ? '예약 일시가 아래와 같이 변경되었습니다.' : '마운자로 처방 진료 예약이 확정되었습니다.'}</p>
+<div style="background:#f6f4f0;border-radius:10px;padding:14px;margin-bottom:16px"><div style="font-size:12px;color:#6b7280">예약 번호</div><div style="font-size:22px;font-weight:800;letter-spacing:.05em;color:#1f2d4f">${esc(bk.bookingId)}</div><div style="font-size:17px;font-weight:700;margin-top:6px">${esc(when)}${ps.length > 1 ? ' · ' + ps.length + '명' : ''}</div>${changed ? `<div style="font-size:13px;color:#6b7280;margin-top:2px">변경 전: <s>${esc(prevWhen)}</s></div>` : ''}</div>
 <table style="width:100%;border-collapse:collapse;font-size:14px">${rows.map(([a, b, k]) => k === 'head' ? `<tr><td colspan="2" style="padding:12px 0 4px;font-weight:800">${esc(a)}</td></tr>` : `<tr><td style="${td};color:#6b7280${k === 'sub' ? ';font-weight:700' : ''}">${esc(a)}</td><td style="${td};text-align:right${k === 'sub' ? ';font-weight:700' : ''}">${esc(b)}</td></tr>`).join('')}
 <tr><td style="padding:10px 0;font-weight:800;font-size:16px">합계 (세금 포함)</td><td style="padding:10px 0;text-align:right;font-weight:800;font-size:16px">${esc(yen(bk.total))}</td></tr></table>
 ${CONFIG.CLINIC_ADDRESS ? `<p style="margin:12px 0 0;font-size:14px">주소: ${esc(CONFIG.CLINIC_ADDRESS)}</p>` : ''}
@@ -482,9 +563,14 @@ ${CONFIG.MAP_URL || CONFIG.ACCESS_KO ? `<div style="margin:18px 0 0;background:#
 ${CONFIG.ACCESS_KO ? `<div style="font-size:14px">${esc(CONFIG.ACCESS_KO)}</div>` : ''}
 ${CONFIG.MAP_URL ? `<a href="${esc(CONFIG.MAP_URL)}" style="display:inline-block;margin-top:10px;background:#1f2d4f;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:10px 16px;border-radius:8px">Google 지도에서 보기</a>` : ''}
 </div>` : ''}
+${changeUrl ? `<div style="margin:14px 0 0;border:1px solid #e3e6ec;border-radius:10px;padding:14px;font-size:13.5px">
+<div style="font-weight:800;margin-bottom:4px">예약 일시 변경</div>
+<div style="color:#6b7280">다른 시간으로 변경하시려면 예약 번호와 이메일 주소로 직접 변경하실 수 있습니다 (예약 가능한 시간이 있는 경우).</div>
+<a href="${esc(changeUrl)}" style="display:inline-block;margin-top:10px;border:1.5px solid #1f2d4f;color:#1f2d4f;text-decoration:none;font-weight:700;font-size:14px;padding:9px 16px;border-radius:8px">예약 변경하기</a>
+</div>` : ''}
 ${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFIG.MAIL_FOOTER_KO)}</p>` : ''}
 </div></div>`;
-  const subject = `[${CONFIG.CLINIC_NAME_EN}] 예약 확인 – ${when}`;
+  const subject = `[${CONFIG.CLINIC_NAME_EN}] ${changed ? '예약 변경 확인' : '예약 확인'} – ${when}`;
   try {
     if (smtp) {
       const { default: nodemailer } = await import('nodemailer');
@@ -523,6 +609,84 @@ ${CONFIG.MAIL_FOOTER_KO ? `<p style="font-size:13px;margin:14px 0 0">${esc(CONFI
 }
 
 // ---------------------------------------------------------------------------
+// お客様による予約の呼び出し・変更
+
+const BOOKING_ID = /^K\d{4}-[A-Z0-9]{6}$/;
+/** 連絡先の照合用（メールは小文字、旧予約の電話番号は数字だけで比べる） */
+function normContact(v) {
+  const t = String(v || '').trim().toLowerCase();
+  return t.includes('@') ? t : t.replace(/\D/g, '');
+}
+
+function siteUrl(req, context) {
+  const u = (context && context.site && context.site.url) || process.env.URL || new URL(req.url).origin;
+  return String(u).replace(/\/$/, '');
+}
+
+/** 予約番号から予約を探す（索引が無い古い予約は一度だけ全件を見て索引を作る） */
+async function findBooking(s, bookingId) {
+  const cid = await s.get('bid/' + bookingId);
+  if (cid && CLAIM_ID.test(cid)) {
+    const data = await s.get('claim/' + cid, { type: 'json' });
+    if (data && data.bookingId === bookingId) return { cid, data };
+  }
+  if (await s.getMetadata('meta/bid-backfill')) return null;
+  const months = monthPrefixes(dateOffset(-31), dateOffset(CONFIG.ADMIN_MONTHS_AHEAD * 31));
+  const ids = await listIds(s, 'claim/', months);
+  let hit = null;
+  await mapLimit(ids, 20, async (id) => {
+    const data = await s.get('claim/' + id, { type: 'json' });
+    if (!data || !data.bookingId) return;
+    await s.set('bid/' + data.bookingId, id, { onlyIfNew: true });
+    if (data.bookingId === bookingId) hit = { cid: id, data };
+  });
+  await s.set('meta/bid-backfill', nowKey(0, true));
+  return hit;
+}
+
+/** 予約番号＋連絡先の確認。失敗が続く IP は15分止める */
+async function verifyCustomer(s, b, req, context) {
+  const bookingId = String(b.bookingId || '').trim().toUpperCase().replace(/\s+/g, '');
+  const contact = normContact(b.contact);
+  const ip = (context && context.ip) || req.headers.get('x-nf-client-connection-ip') || 'unknown';
+  const failKey = 'lookfail/' + ip.replace(/[^0-9a-fA-F.:]/g, '_');
+  const now = Date.now();
+  let fail = await s.get(failKey, { type: 'json' });
+  if (fail && now - fail.since > 15 * 60000) fail = null;
+  if (fail && fail.count >= 20) throw new ApiError('TOO_MANY', 429);
+
+  const found = BOOKING_ID.test(bookingId) && contact ? await findBooking(s, bookingId) : null;
+  if (!found || normContact(found.data.contact) !== contact) {
+    await s.setJSON(failKey, { count: (fail ? fail.count : 0) + 1, since: fail ? fail.since : now });
+    await new Promise((r) => setTimeout(r, 500));
+    throw new ApiError('NOT_FOUND', 404);
+  }
+  return { found, bookingId };
+}
+
+/** 変更できない理由（変更できるなら空文字） */
+function changeBlockedReason(bk) {
+  if (!CONFIG.CUSTOMER_CHANGE) return 'CHANGE_DISABLED';
+  if (bk.date + ' ' + bk.time <= nowKey(CONFIG.CHANGE_LEAD_MINUTES)) return 'CHANGE_TOO_LATE';
+  return '';
+}
+
+/** お客様に返す予約内容（連絡先などは返さない） */
+function customerView(bk) {
+  const reason = changeBlockedReason(bk) || (isBookingClosed() ? 'BOOKING_CLOSED' : '');
+  return {
+    bookingId: bk.bookingId,
+    date: bk.date,
+    time: bk.time,
+    slotId: bk.date + '/' + bk.time.replace(':', ''),
+    partySize: peopleOf(bk).length,
+    people: peopleOf(bk),
+    total: bk.total,
+    changeable: !reason,
+    reason,
+    changeLeadMinutes: CONFIG.CHANGE_LEAD_MINUTES,
+  };
+}
 
 function store() {
   return getStore({ name: 'kororo-booking', consistency: 'strong' });

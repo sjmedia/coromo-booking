@@ -23,6 +23,8 @@
   .badges { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
   .badge { font-size:12px; font-weight:700; padding:5px 10px; border-radius:999px; background:rgba(255,255,255,.14); }
   .badge.hot { background:#ffd75e; color:#5a3d00; }
+  .hrow { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+  .mylink { flex:0 0 auto; margin-top:2px; font-size:12.5px; font-weight:700; color:#fff; text-decoration:none; border:1px solid rgba(255,255,255,.45); border-radius:999px; padding:6px 11px; white-space:nowrap; }
 
   main { max-width:520px; margin:0 auto; padding:12px 12px 120px; }
   section { background:var(--card); border-radius:16px; padding:16px 14px; margin-bottom:10px; box-shadow:0 1px 2px rgba(0,0,0,.04); }
@@ -156,7 +158,10 @@
 </head>
 <body>
 <header>
-  <div class="clinic" id="clinicName">COROMO CLINIC SAPPORO</div>
+  <div class="hrow">
+    <div class="clinic" id="clinicName">COROMO CLINIC SAPPORO</div>
+    <a class="mylink" href="/change.html">예약 확인·변경 ›</a>
+  </div>
   <h1>마운자로 처방 예약</h1>
   <p>일본 삿포로 · 시간은 모두 일본 시간 기준입니다</p>
   <div class="badges">
@@ -236,6 +241,7 @@
     <p class="mailnote" id="doneMail"></p>
     <ul class="notes">
       <li>이 화면을 <b>캡처(스크린샷)</b>해 두세요.</li>
+      <li>예약 일시 변경은 <a id="doneChange" href="/change.html">예약 확인·변경</a> 페이지에서 예약 번호와 이메일 주소로 하실 수 있습니다.</li>
       <li>방문 시 <b>여권</b>을 지참해 주세요. (동반자 포함 전원)</li>
       <li>결제는 내원 시 진행됩니다 (신용카드·현금 등).</li>
       <li>최종 처방 여부와 용량·수량은 진료 후 의사가 결정합니다.</li>
@@ -570,6 +576,7 @@
         $('countdown').hidden = true;
         $('done').hidden = false;
         $('doneId').textContent = r.bookingId;
+        $('doneChange').href = '/change.html?id=' + encodeURIComponent(r.bookingId);
         var ps = r.people && r.people.length ? r.people : [r];
         $('doneWhen').textContent = fmtDate(r.date) + ' ' + r.time + ' · ' + (ps.length > 1 ? ps.length + '명' : r.nameEn);
         renderReceipt($('doneReceipt'), ps, r.total);
