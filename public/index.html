@@ -111,6 +111,13 @@
   input.name { text-transform:uppercase; }
   input[type=text]:focus, input[type=email]:focus { outline:none; border-color:var(--navy); }
   .agree { display:flex; gap:10px; align-items:flex-start; font-size:13px; background:var(--navy-weak); padding:12px; border-radius:12px; cursor:pointer; }
+  .medc { list-style:none; margin:0 0 12px; padding:12px 14px; background:var(--bg); border-radius:12px; font-size:13.5px; line-height:1.6; }
+  .medc li { position:relative; padding-left:12px; }
+  .medc li + li { margin-top:6px; }
+  .medc li::before { content:'・'; position:absolute; left:-2px; }
+  .medc b { color:var(--ink); }
+  .agree.strong { background:#fff; border:2px solid var(--navy); font-size:14px; font-weight:700; }
+  .agree.strong.ng { border-color:var(--red); }
   .agree input { width:20px; height:20px; margin:1px 0 0; accent-color:var(--navy); flex:0 0 auto; }
 
   /* 금액 */
@@ -234,6 +241,23 @@
       </label>
     </section>
 
+    <section id="secMed">
+      <h2><span class="n">5</span>마운자로 사용에 관한 동의 사항</h2>
+      <ul class="medc">
+        <li>마운자로는 일본에서 <b>제2형 당뇨병 치료제</b>로 승인된 약이며, <b>체중 감량 목적의 사용은 승인 적응증 외(오프라벨) 사용</b>입니다.</li>
+        <li><b>주요 부작용:</b> 메스꺼움, 구토, 설사, 변비, 복통, 식욕 저하 등</li>
+        <li><b>중대한 부작용:</b> 급성 췌장염, 장폐색, 담낭염, 저혈당, 중증 알레르기 반응 등</li>
+        <li>심한 복통이나 반복되는 구토 등이 나타나면 <b>사용을 중단</b>하고, 귀국 후에도 신속히 현지 의료기관에서 진료를 받으세요. <b>호흡 곤란이나 의식 장애가 있을 때는 즉시 구급차를 요청하세요.</b></li>
+        <li>의사의 지시에 따라 사용하고, <b>임의로 용량을 늘리거나 제3자에게 양도·전매하는 것은 금지</b>합니다.</li>
+        <li><b>2~8℃에서 냉장 보관</b>하고, 얼리지 마세요.</li>
+      </ul>
+      <label class="agree strong" id="medAgreeBox">
+        <input type="checkbox" id="medAgree">
+        <span>위 내용을 이해하였으며, 문진표에 정확한 정보를 신고한 후 의사의 진찰과 설명을 받고 처방을 희망합니다.</span>
+      </label>
+      <p class="hint" style="margin:8px 0 0">동반자가 있는 경우 동반자에게도 위 내용을 꼭 전달해 주세요.</p>
+    </section>
+
     <section id="secSum">
       <h2>예약 내용 확인</h2>
       <div class="receipt" id="receipt"></div>
@@ -290,6 +314,7 @@
 </div>
 
 <script>
+  document.addEventListener('DOMContentLoaded', function () { document.getElementById('medAgree').addEventListener('change', function () { document.getElementById('medAgreeBox').classList.remove('ng'); }); });
 
   function shiftTime(t, m) { var p = t.split(':').map(Number), x = p[0] * 60 + p[1] + m; return Math.floor(x / 60) + ':' + ('0' + x % 60).slice(-2); }
   function ruleExample(t) { return '예약 시간 ' + t + ' → ' + shiftTime(t, -15) + ' 이전 방문 ✕ · ' + shiftTime(t, 15) + ' 이후 도착 시 자동 취소'; }
@@ -553,7 +578,8 @@
     BOOKING_CLOSED: '신규 예약 접수가 마감되었습니다.',
     PRICE_CHANGED: '가격이 변경되었습니다. 변경된 금액을 확인한 후 다시 예약해 주세요.',
     INVALID_EMAIL: '이메일 주소를 정확히 입력해 주세요.',
-    NO_CONSENT: '개인정보 수집·이용에 동의해 주세요.'
+    NO_CONSENT: '개인정보 수집·이용에 동의해 주세요.',
+    NO_MED_CONSENT: '마운자로 사용에 관한 동의 사항을 확인하고 체크해 주세요.'
   };
   function messageFor(err) {
     var m = String((err && err.message) || err || '');
@@ -586,6 +612,7 @@
     var email = $('contact').value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) { goTo('secInfo', MESSAGES.INVALID_EMAIL); $('contact').focus({ preventScroll: true }); return; }
     if (!$('agree').checked) return goTo('secInfo', MESSAGES.NO_CONSENT);
+    if (!$('medAgree').checked) { $('medAgreeBox').classList.add('ng'); return goTo('secMed', MESSAGES.NO_MED_CONSENT); }
     $('notice').textContent = '';
 
     var btn = $('submit');
@@ -603,6 +630,7 @@
       }),
       contact: email,
       agree: $('agree').checked,
+      medConsent: $('medAgree').checked,
       expectedTotal: all.total
     })
       .then(function (r) {

@@ -160,6 +160,7 @@ const handlers = {
     if (b.expectedTotal !== undefined && Number(b.expectedTotal) !== sum(people, 'total')) throw new ApiError('PRICE_CHANGED', 409);
     if (contact.length > 100 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(contact)) throw new ApiError('INVALID_EMAIL');
     if (b.agree !== true) throw new ApiError('NO_CONSENT');
+    if (b.medConsent !== true) throw new ApiError('NO_MED_CONSENT');
     if (!SLOT_ID.test(id)) throw new ApiError('SLOT_TAKEN', 409);
 
     const slot = parseId(id);
@@ -186,6 +187,7 @@ const handlers = {
       total: sum(people, 'total'),
       nameEn: people[0].nameEn,
       contact,
+      medConsent: { at: nowKey(0, true), version: CONFIG.MED_CONSENT_VERSION },
       status: 'confirmed',
     };
     // 席ごとに「まだ予約が無いときだけ書き込む」= 同時に押されても定員を超えない

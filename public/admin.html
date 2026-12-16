@@ -291,6 +291,7 @@
       });
       var dl = el('dl');
       var common = [['連絡先', b.contact || '-'], ['予約番号', b.bookingId], ['受付', b.createdAt]];
+      if (b.medConsent) common.push(['同意', 'マンジャロ使用の同意事項に同意済（' + String(b.medConsent.at || '').slice(5, 16) + '）']);
       if (!cancelled && b.reminded) common.push(['リマインド', '前日メール送信済']);
       (b.changes || []).forEach(function (c) {
         common.push(['日時変更', fmtDate(c.from.slice(0, 10)) + ' ' + c.from.slice(11) + ' → ' + fmtDate(c.to.slice(0, 10)) + ' ' + c.to.slice(11) + '（' + (c.by === 'customer' ? 'お客様が変更' : '変更') + '・' + String(c.at || '').slice(5, 16) + '）']);
