@@ -22,6 +22,12 @@
   header p { margin:0; font-size:12.5px; opacity:.8; }
   .badges { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
   .badge { font-size:12px; font-weight:700; padding:5px 10px; border-radius:999px; background:rgba(255,255,255,.14); }
+  .rule { background:#fdeceb; border:2px solid var(--red); border-radius:14px; padding:13px 14px; margin:0 0 14px; color:var(--ink); }
+  .rule .rt { color:var(--red); font-weight:800; font-size:16px; margin-bottom:6px; }
+  .rule ul { margin:0; padding-left:18px; font-size:14px; line-height:1.55; }
+  .rule li + li { margin-top:3px; }
+  .rule b { color:var(--red); }
+  .rule .ex { margin-top:8px; font-size:13px; background:#fff; border-radius:9px; padding:8px 10px; font-weight:700; }
   .badge.hot { background:#ffd75e; color:#5a3d00; }
   .hrow { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
   .mylink { flex:0 0 auto; margin-top:2px; font-size:12.5px; font-weight:700; color:#fff; text-decoration:none; border:1px solid rgba(255,255,255,.45); border-radius:999px; padding:6px 11px; white-space:nowrap; }
@@ -185,6 +191,14 @@
     <h2>신규 예약 접수가 마감되었습니다</h2>
     <p>마운자로 신규 예약 접수는 종료되었습니다.<br>이용해 주셔서 감사합니다.</p>
   </section>
+  <div class="rule" id="ruleTop">
+      <div class="rt">⏰ 예약 시간을 꼭 지켜 주세요</div>
+      <ul>
+        <li>예약 시간보다 <b>15분 이상 늦으시면 예약은 자동으로 취소</b>됩니다.</li>
+        <li>예약 시간 <b>15분 이상 전의 방문은 삼가 주세요.</b></li>
+      </ul>
+      <div class="ex">예: 10:00 예약 → 9:45 이전 방문 ✕ · 10:15 이후 도착 시 자동 취소</div>
+    </div>
   <div class="loading" id="loading">예약 가능한 시간을 불러오는 중입니다…</div>
 
   <form id="form" hidden novalidate>
@@ -223,6 +237,14 @@
     <section id="secSum">
       <h2>예약 내용 확인</h2>
       <div class="receipt" id="receipt"></div>
+      <div class="rule">
+      <div class="rt">⏰ 예약 시간을 꼭 지켜 주세요</div>
+      <ul>
+        <li>예약 시간보다 <b>15분 이상 늦으시면 예약은 자동으로 취소</b>됩니다.</li>
+        <li>예약 시간 <b>15분 이상 전의 방문은 삼가 주세요.</b></li>
+      </ul>
+      <div class="ex" id="sumRuleEx" hidden></div>
+    </div>
       <ul class="notes">
         <li>금액은 모두 세금 포함입니다. 결제는 내원 시 진행됩니다 (신용카드·현금 등).</li>
         <li>최종 처방 여부와 용량·수량은 진료 후 의사가 결정합니다.</li>
@@ -239,6 +261,14 @@
     <div class="when" id="doneWhen"></div>
     <div class="box"><div class="receipt" id="doneReceipt"></div></div>
     <p class="mailnote" id="doneMail"></p>
+    <div class="rule" style="text-align:left;margin-top:14px">
+      <div class="rt">⏰ 예약 시간을 꼭 지켜 주세요</div>
+      <ul>
+        <li>예약 시간보다 <b>15분 이상 늦으시면 예약은 자동으로 취소</b>됩니다.</li>
+        <li>예약 시간 <b>15분 이상 전의 방문은 삼가 주세요.</b></li>
+      </ul>
+      <div class="ex" id="doneRuleEx"></div>
+    </div>
     <ul class="notes">
       <li>이 화면을 <b>캡처(스크린샷)</b>해 두세요.</li>
       <li>예약 일시 변경은 <a id="doneChange" href="/change.html">예약 확인·변경</a> 페이지에서 예약 번호와 이메일 주소로 하실 수 있습니다.</li>
@@ -260,6 +290,9 @@
 </div>
 
 <script>
+
+  function shiftTime(t, m) { var p = t.split(':').map(Number), x = p[0] * 60 + p[1] + m; return Math.floor(x / 60) + ':' + ('0' + x % 60).slice(-2); }
+  function ruleExample(t) { return '예약 시간 ' + t + ' → ' + shiftTime(t, -15) + ' 이전 방문 ✕ · ' + shiftTime(t, 15) + ' 이후 도착 시 자동 취소'; }
   var DATA = null;
   var byDate = {};
   var sel = { date: null, key: null };
@@ -501,6 +534,8 @@
 
     // 금액
     renderReceipt($('receipt'), all.people, all.total);
+    $('sumRuleEx').hidden = !sel.key;
+    if (sel.key) $('sumRuleEx').textContent = ruleExample(sel.key.split(' ')[1]);
     $('stickyTotal').textContent = yen(all.total);
     var lab = (people.length > 1 ? people.length + '명 · ' : '') + (all.totalQty ? all.totalQty + '개' + (all.discount ? ' · 할인 적용' : '') : '합계 (세금 포함)');
     if (sel.key) lab = fmtDate(sel.key.split(' ')[0]) + ' ' + sel.key.split(' ')[1] + ' · ' + lab;
@@ -579,6 +614,7 @@
         $('doneChange').href = '/change.html?id=' + encodeURIComponent(r.bookingId);
         var ps = r.people && r.people.length ? r.people : [r];
         $('doneWhen').textContent = fmtDate(r.date) + ' ' + r.time + ' · ' + (ps.length > 1 ? ps.length + '명' : r.nameEn);
+        $('doneRuleEx').textContent = ruleExample(r.time);
         renderReceipt($('doneReceipt'), ps, r.total);
         $('doneMail').textContent = r.emailSent ? email + ' 로 예약 확인 메일을 보냈습니다. 도착하지 않으면 스팸함을 확인해 주세요.' : '';
         if (DATA.address) { var a = el('li', '', '주소: ' + DATA.address); document.querySelector('#done .notes').appendChild(a); }

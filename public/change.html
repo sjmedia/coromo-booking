@@ -155,6 +155,12 @@
   .mailnote { font-size:13px; color:var(--ok); font-weight:700; margin:12px 0 0; text-align:left; }
   .mailnote:empty { display:none; }
   .done .box { background:var(--bg); border-radius:12px; padding:12px; }
+  .rule { background:#fdeceb; border:2px solid var(--red); border-radius:14px; padding:13px 14px; margin:0 0 14px; color:var(--ink); }
+  .rule .rt { color:var(--red); font-weight:800; font-size:16px; margin-bottom:6px; }
+  .rule ul { margin:0; padding-left:18px; font-size:14px; line-height:1.55; }
+  .rule li + li { margin-top:3px; }
+  .rule b { color:var(--red); }
+  .rule .ex { margin-top:8px; font-size:13px; background:#fff; border-radius:9px; padding:8px 10px; font-weight:700; }
   .back { color:#fff; opacity:.85; font-size:12.5px; text-decoration:none; }
   .lookup button.main, .confirmbtn { width:100%; height:50px; border:0; border-radius:12px; background:var(--navy); color:#fff; font-size:16px; font-weight:800; cursor:pointer; margin-top:4px; }
   .lookup button.main:disabled { opacity:.5; }
@@ -229,6 +235,14 @@
     <div class="when" id="doneWhen"></div>
     <div class="prev" id="donePrev"></div>
     <p class="mailnote" id="doneMail"></p>
+    <div class="rule" style="text-align:left;margin-top:14px">
+      <div class="rt">⏰ 예약 시간을 꼭 지켜 주세요</div>
+      <ul>
+        <li>예약 시간보다 <b>15분 이상 늦으시면 예약은 자동으로 취소</b>됩니다.</li>
+        <li>예약 시간 <b>15분 이상 전의 방문은 삼가 주세요.</b></li>
+      </ul>
+      <div class="ex" id="doneRuleEx"></div>
+    </div>
     <ul class="notes">
       <li>이 화면을 <b>캡처(스크린샷)</b>해 두세요.</li>
       <li>방문 시 <b>여권</b>을 지참해 주세요. (동반자 포함 전원)</li>
@@ -249,6 +263,9 @@
 </div>
 
 <script>
+
+  function shiftTime(t, m) { var p = t.split(':').map(Number), x = p[0] * 60 + p[1] + m; return Math.floor(x / 60) + ':' + ('0' + x % 60).slice(-2); }
+  function ruleExample(t) { return '예약 시간 ' + t + ' → ' + shiftTime(t, -15) + ' 이전 방문 ✕ · ' + shiftTime(t, 15) + ' 이후 도착 시 자동 취소'; }
   var BK = null, AUTH = null, SLOTS = [], byDate = {};
   var sel = { date: null, slot: null };
   var WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -387,6 +404,7 @@
         $('done').hidden = false;
         $('doneId').textContent = r.bookingId;
         $('doneWhen').textContent = fmtDate(r.date) + ' ' + r.time + (r.partySize > 1 ? ' · ' + r.partySize + '명' : '');
+        $('doneRuleEx').textContent = ruleExample(r.time);
         $('donePrev').innerHTML = '';
         $('donePrev').appendChild(document.createTextNode('변경 전: '));
         $('donePrev').appendChild(el('s', '', fmtKey(r.previous)));
